@@ -1,12 +1,12 @@
 -- QMIS ERP PostgreSQL deployment schema
--- Generated from SQLAlchemy Base.metadata (integration/promotion models).
--- Compatible with Alembic head intent: 0026_audit_logs_ip_ua
+-- Generated from SQLAlchemy Base.metadata (application models).
+-- Compatible with Alembic head intent: 0032_essl_device_requests
 -- DO NOT put secrets in this file.
 -- Apply to an EMPTY database as the app role (or migrate via Alembic after bootstrap).
 --
 -- Recommended empty-DB bootstrap order:
 --   1) psql -f postgresql_schema_head.sql
---   2) alembic stamp 0026_audit_logs_ip_ua   # if using Alembic thereafter
+--   2) alembic stamp 0032_essl_device_requests   # if using Alembic thereafter
 -- OR keep using Alembic once a true baseline migration exists.
 
 BEGIN;
@@ -15,7 +15,6 @@ CREATE TABLE IF NOT EXISTS alembic_version (
     version_num VARCHAR(32) NOT NULL,
     CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num)
 );
-
 
 CREATE TABLE IF NOT EXISTS campuses (
 	id UUID NOT NULL, 
@@ -26,9 +25,26 @@ CREATE TABLE IF NOT EXISTS campuses (
 	PRIMARY KEY (id), 
 	UNIQUE (code)
 )
-
 ;
 
+CREATE TABLE IF NOT EXISTS essl_device_requests (
+	id UUID NOT NULL, 
+	received_at TIMESTAMP WITH TIME ZONE NOT NULL, 
+	method VARCHAR(8) NOT NULL, 
+	path VARCHAR(200) NOT NULL, 
+	query_string VARCHAR(1000) NOT NULL, 
+	device_sn VARCHAR(64) NOT NULL, 
+	body TEXT NOT NULL, 
+	body_bytes INTEGER NOT NULL, 
+	response_status INTEGER NOT NULL, 
+	note VARCHAR(200) NOT NULL, 
+	PRIMARY KEY (id)
+)
+;
+
+CREATE INDEX IF NOT EXISTS ix_essl_device_requests_device_sn ON essl_device_requests (device_sn);
+
+CREATE INDEX IF NOT EXISTS ix_essl_device_requests_received_at ON essl_device_requests (received_at);
 
 CREATE TABLE IF NOT EXISTS otp_challenges (
 	id UUID NOT NULL, 
@@ -39,11 +55,9 @@ CREATE TABLE IF NOT EXISTS otp_challenges (
 	created_at TIMESTAMP WITH TIME ZONE NOT NULL, 
 	PRIMARY KEY (id)
 )
-
 ;
 
 CREATE INDEX IF NOT EXISTS ix_otp_challenges_email ON otp_challenges (email);
-
 
 CREATE TABLE IF NOT EXISTS permissions (
 	id UUID NOT NULL, 
@@ -52,9 +66,7 @@ CREATE TABLE IF NOT EXISTS permissions (
 	PRIMARY KEY (id), 
 	UNIQUE (code)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS roles (
 	id UUID NOT NULL, 
@@ -64,9 +76,7 @@ CREATE TABLE IF NOT EXISTS roles (
 	PRIMARY KEY (id), 
 	UNIQUE (code)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS academic_years (
 	id UUID NOT NULL, 
@@ -81,22 +91,7 @@ CREATE TABLE IF NOT EXISTS academic_years (
 	UNIQUE (campus_id, name), 
 	FOREIGN KEY(campus_id) REFERENCES campuses (id)
 )
-
 ;
-
-
-CREATE TABLE IF NOT EXISTS conversations (
-	id UUID NOT NULL, 
-	campus_id UUID NOT NULL, 
-	pair_key VARCHAR(80) NOT NULL, 
-	created_at TIMESTAMP WITH TIME ZONE NOT NULL, 
-	PRIMARY KEY (id), 
-	CONSTRAINT uq_conversations_campus_pair UNIQUE (campus_id, pair_key), 
-	FOREIGN KEY(campus_id) REFERENCES campuses (id)
-)
-
-;
-
 
 CREATE TABLE IF NOT EXISTS exam_types (
 	id UUID NOT NULL, 
@@ -109,9 +104,7 @@ CREATE TABLE IF NOT EXISTS exam_types (
 	CONSTRAINT uq_exam_type_campus_code UNIQUE (campus_id, code), 
 	FOREIGN KEY(campus_id) REFERENCES campuses (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS finance_records (
 	id UUID NOT NULL, 
@@ -124,13 +117,11 @@ CREATE TABLE IF NOT EXISTS finance_records (
 	CONSTRAINT uq_finance_record UNIQUE (campus_id, collection, public_id), 
 	FOREIGN KEY(campus_id) REFERENCES campuses (id)
 )
-
 ;
 
 CREATE INDEX IF NOT EXISTS ix_finance_records_collection ON finance_records (collection);
 
 CREATE INDEX IF NOT EXISTS ix_finance_records_campus_id ON finance_records (campus_id);
-
 
 CREATE TABLE IF NOT EXISTS financial_years (
 	id UUID NOT NULL, 
@@ -145,9 +136,7 @@ CREATE TABLE IF NOT EXISTS financial_years (
 	UNIQUE (campus_id, name), 
 	FOREIGN KEY(campus_id) REFERENCES campuses (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS hr_records (
 	id UUID NOT NULL, 
@@ -160,13 +149,11 @@ CREATE TABLE IF NOT EXISTS hr_records (
 	CONSTRAINT uq_hr_record UNIQUE (campus_id, collection, public_id), 
 	FOREIGN KEY(campus_id) REFERENCES campuses (id)
 )
-
 ;
 
 CREATE INDEX IF NOT EXISTS ix_hr_records_collection ON hr_records (collection);
 
 CREATE INDEX IF NOT EXISTS ix_hr_records_campus_id ON hr_records (campus_id);
-
 
 CREATE TABLE IF NOT EXISTS role_permissions (
 	id UUID NOT NULL, 
@@ -177,9 +164,7 @@ CREATE TABLE IF NOT EXISTS role_permissions (
 	FOREIGN KEY(role_id) REFERENCES roles (id), 
 	FOREIGN KEY(permission_id) REFERENCES permissions (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS subjects (
 	id UUID NOT NULL, 
@@ -191,9 +176,7 @@ CREATE TABLE IF NOT EXISTS subjects (
 	UNIQUE (campus_id, code), 
 	FOREIGN KEY(campus_id) REFERENCES campuses (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS users (
 	id UUID NOT NULL, 
@@ -209,9 +192,7 @@ CREATE TABLE IF NOT EXISTS users (
 	FOREIGN KEY(role_id) REFERENCES roles (id), 
 	UNIQUE (email)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS academics_records (
 	id UUID NOT NULL, 
@@ -227,13 +208,11 @@ CREATE TABLE IF NOT EXISTS academics_records (
 	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
 	FOREIGN KEY(created_by) REFERENCES users (id)
 )
-
 ;
-
-CREATE INDEX IF NOT EXISTS ix_academics_records_collection ON academics_records (collection);
 
 CREATE INDEX IF NOT EXISTS ix_academics_records_campus_id ON academics_records (campus_id);
 
+CREATE INDEX IF NOT EXISTS ix_academics_records_collection ON academics_records (collection);
 
 CREATE TABLE IF NOT EXISTS activities (
 	id UUID NOT NULL, 
@@ -263,9 +242,7 @@ CREATE TABLE IF NOT EXISTS activities (
 	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
 	FOREIGN KEY(created_by) REFERENCES users (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS approval_requests (
 	id UUID NOT NULL, 
@@ -284,9 +261,7 @@ CREATE TABLE IF NOT EXISTS approval_requests (
 	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
 	FOREIGN KEY(initiator_id) REFERENCES users (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS audit_logs (
 	id UUID NOT NULL, 
@@ -301,9 +276,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 	FOREIGN KEY(actor_id) REFERENCES users (id), 
 	FOREIGN KEY(campus_id) REFERENCES campuses (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS audit_records (
 	id UUID NOT NULL, 
@@ -319,13 +292,32 @@ CREATE TABLE IF NOT EXISTS audit_records (
 	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
 	FOREIGN KEY(created_by) REFERENCES users (id)
 )
-
 ;
 
 CREATE INDEX IF NOT EXISTS ix_audit_records_collection ON audit_records (collection);
 
 CREATE INDEX IF NOT EXISTS ix_audit_records_campus_id ON audit_records (campus_id);
 
+CREATE TABLE IF NOT EXISTS audit_review_decisions (
+	id UUID NOT NULL, 
+	campus_id UUID NOT NULL, 
+	stream VARCHAR(16) NOT NULL, 
+	kind VARCHAR(8) NOT NULL, 
+	record_id VARCHAR(80) NOT NULL, 
+	decision VARCHAR(16) NOT NULL, 
+	resulting_status VARCHAR(32) NOT NULL, 
+	remarks TEXT, 
+	actor_id UUID NOT NULL, 
+	actor_role VARCHAR(48) NOT NULL, 
+	actor_email VARCHAR(255) NOT NULL, 
+	created_at TIMESTAMP WITH TIME ZONE NOT NULL, 
+	PRIMARY KEY (id), 
+	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
+	FOREIGN KEY(actor_id) REFERENCES users (id)
+)
+;
+
+CREATE INDEX IF NOT EXISTS ix_audit_review_decisions_record ON audit_review_decisions (campus_id, stream, kind, record_id);
 
 CREATE TABLE IF NOT EXISTS calendar_events (
 	id UUID NOT NULL, 
@@ -349,29 +341,22 @@ CREATE TABLE IF NOT EXISTS calendar_events (
 	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
 	FOREIGN KEY(created_by) REFERENCES users (id)
 )
-
 ;
 
-
-CREATE TABLE IF NOT EXISTS conversation_participants (
+CREATE TABLE IF NOT EXISTS conversations (
 	id UUID NOT NULL, 
-	conversation_id UUID NOT NULL, 
-	user_id UUID NOT NULL, 
-	archived BOOLEAN NOT NULL, 
-	deleted BOOLEAN NOT NULL, 
-	last_read_at TIMESTAMP WITH TIME ZONE, 
+	campus_id UUID NOT NULL, 
+	pair_key VARCHAR(80) NOT NULL, 
+	is_group BOOLEAN DEFAULT false NOT NULL, 
+	title VARCHAR(120), 
+	created_by_id UUID, 
+	created_at TIMESTAMP WITH TIME ZONE NOT NULL, 
 	PRIMARY KEY (id), 
-	CONSTRAINT uq_conversation_participants_user UNIQUE (conversation_id, user_id), 
-	FOREIGN KEY(conversation_id) REFERENCES conversations (id), 
-	FOREIGN KEY(user_id) REFERENCES users (id)
+	CONSTRAINT uq_conversations_campus_pair UNIQUE (campus_id, pair_key), 
+	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
+	FOREIGN KEY(created_by_id) REFERENCES users (id)
 )
-
 ;
-
-CREATE INDEX IF NOT EXISTS ix_conversation_participants_user_id ON conversation_participants (user_id);
-
-CREATE INDEX IF NOT EXISTS ix_conversation_participants_conversation_id ON conversation_participants (conversation_id);
-
 
 CREATE TABLE IF NOT EXISTS coordinator_grade_bands (
 	id UUID NOT NULL, 
@@ -384,11 +369,9 @@ CREATE TABLE IF NOT EXISTS coordinator_grade_bands (
 	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
 	FOREIGN KEY(user_id) REFERENCES users (id)
 )
-
 ;
 
 CREATE INDEX IF NOT EXISTS ix_coordinator_grade_bands_user_id ON coordinator_grade_bands (user_id);
-
 
 CREATE TABLE IF NOT EXISTS escalations (
 	id UUID NOT NULL, 
@@ -413,9 +396,7 @@ CREATE TABLE IF NOT EXISTS escalations (
 	FOREIGN KEY(raised_by_id) REFERENCES users (id), 
 	FOREIGN KEY(to_user_id) REFERENCES users (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS exam_weightages (
 	id UUID NOT NULL, 
@@ -431,9 +412,7 @@ CREATE TABLE IF NOT EXISTS exam_weightages (
 	FOREIGN KEY(exam_type_id) REFERENCES exam_types (id), 
 	FOREIGN KEY(updated_by) REFERENCES users (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS file_assets (
 	id UUID NOT NULL, 
@@ -450,9 +429,28 @@ CREATE TABLE IF NOT EXISTS file_assets (
 	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
 	FOREIGN KEY(uploaded_by) REFERENCES users (id)
 )
-
 ;
 
+CREATE TABLE IF NOT EXISTS finance_approval_limits (
+	id UUID NOT NULL, 
+	campus_id UUID NOT NULL, 
+	role_code VARCHAR(64) NOT NULL, 
+	role_label VARCHAR(120) DEFAULT '' NOT NULL, 
+	category VARCHAR(40) DEFAULT 'general' NOT NULL, 
+	limit_inr NUMERIC(14, 2) DEFAULT '0' NOT NULL, 
+	updated_by UUID, 
+	created_at TIMESTAMP WITH TIME ZONE NOT NULL, 
+	updated_at TIMESTAMP WITH TIME ZONE, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_finance_approval_limits_campus_role_cat UNIQUE (campus_id, role_code, category), 
+	CONSTRAINT ck_finance_approval_limits_category CHECK (category IN ('general', 'purchase', 'material_request', 'expense', 'salary_advance')), 
+	CONSTRAINT ck_finance_approval_limits_nonneg CHECK (limit_inr >= 0), 
+	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
+	FOREIGN KEY(updated_by) REFERENCES users (id)
+)
+;
+
+CREATE INDEX IF NOT EXISTS ix_finance_approval_limits_campus_id ON finance_approval_limits (campus_id);
 
 CREATE TABLE IF NOT EXISTS front_office_records (
 	id UUID NOT NULL, 
@@ -468,13 +466,11 @@ CREATE TABLE IF NOT EXISTS front_office_records (
 	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
 	FOREIGN KEY(created_by) REFERENCES users (id)
 )
-
 ;
-
-CREATE INDEX IF NOT EXISTS ix_front_office_records_collection ON front_office_records (collection);
 
 CREATE INDEX IF NOT EXISTS ix_front_office_records_campus_id ON front_office_records (campus_id);
 
+CREATE INDEX IF NOT EXISTS ix_front_office_records_collection ON front_office_records (collection);
 
 CREATE TABLE IF NOT EXISTS hr_employees (
 	id UUID NOT NULL, 
@@ -511,9 +507,7 @@ CREATE TABLE IF NOT EXISTS hr_employees (
 	UNIQUE (email), 
 	FOREIGN KEY(user_id) REFERENCES users (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS notifications (
 	id UUID NOT NULL, 
@@ -530,9 +524,7 @@ CREATE TABLE IF NOT EXISTS notifications (
 	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
 	FOREIGN KEY(user_id) REFERENCES users (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS ops_records (
 	id UUID NOT NULL, 
@@ -548,13 +540,11 @@ CREATE TABLE IF NOT EXISTS ops_records (
 	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
 	FOREIGN KEY(created_by) REFERENCES users (id)
 )
-
 ;
-
-CREATE INDEX IF NOT EXISTS ix_ops_records_collection ON ops_records (collection);
 
 CREATE INDEX IF NOT EXISTS ix_ops_records_campus_id ON ops_records (campus_id);
 
+CREATE INDEX IF NOT EXISTS ix_ops_records_collection ON ops_records (collection);
 
 CREATE TABLE IF NOT EXISTS school_classes (
 	id UUID NOT NULL, 
@@ -569,9 +559,7 @@ CREATE TABLE IF NOT EXISTS school_classes (
 	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
 	FOREIGN KEY(academic_year_id) REFERENCES academic_years (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS tasks (
 	id UUID NOT NULL, 
@@ -594,9 +582,7 @@ CREATE TABLE IF NOT EXISTS tasks (
 	FOREIGN KEY(assigned_by_id) REFERENCES users (id), 
 	FOREIGN KEY(assignee_id) REFERENCES users (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS user_profiles (
 	id UUID NOT NULL, 
@@ -619,9 +605,7 @@ CREATE TABLE IF NOT EXISTS user_profiles (
 	UNIQUE (staff_code), 
 	FOREIGN KEY(created_by) REFERENCES users (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS activity_players (
 	id UUID NOT NULL, 
@@ -638,11 +622,9 @@ CREATE TABLE IF NOT EXISTS activity_players (
 	PRIMARY KEY (id), 
 	FOREIGN KEY(activity_id) REFERENCES activities (id)
 )
-
 ;
 
 CREATE INDEX IF NOT EXISTS ix_activity_players_activity_id ON activity_players (activity_id);
-
 
 CREATE TABLE IF NOT EXISTS admission_enquiries (
 	id UUID NOT NULL, 
@@ -677,9 +659,7 @@ CREATE TABLE IF NOT EXISTS admission_enquiries (
 	UNIQUE (enquiry_code), 
 	FOREIGN KEY(profile_image_file_id) REFERENCES file_assets (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS announcements (
 	id UUID NOT NULL, 
@@ -701,9 +681,7 @@ CREATE TABLE IF NOT EXISTS announcements (
 	FOREIGN KEY(attachment_file_id) REFERENCES file_assets (id), 
 	FOREIGN KEY(created_by) REFERENCES users (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS approval_events (
 	id UUID NOT NULL, 
@@ -720,9 +698,25 @@ CREATE TABLE IF NOT EXISTS approval_events (
 	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
 	FOREIGN KEY(actor_id) REFERENCES users (id)
 )
-
 ;
 
+CREATE TABLE IF NOT EXISTS conversation_participants (
+	id UUID NOT NULL, 
+	conversation_id UUID NOT NULL, 
+	user_id UUID NOT NULL, 
+	archived BOOLEAN NOT NULL, 
+	deleted BOOLEAN NOT NULL, 
+	last_read_at TIMESTAMP WITH TIME ZONE, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_conversation_participants_user UNIQUE (conversation_id, user_id), 
+	FOREIGN KEY(conversation_id) REFERENCES conversations (id), 
+	FOREIGN KEY(user_id) REFERENCES users (id)
+)
+;
+
+CREATE INDEX IF NOT EXISTS ix_conversation_participants_conversation_id ON conversation_participants (conversation_id);
+
+CREATE INDEX IF NOT EXISTS ix_conversation_participants_user_id ON conversation_participants (user_id);
 
 CREATE TABLE IF NOT EXISTS exams (
 	id UUID NOT NULL, 
@@ -743,9 +737,7 @@ CREATE TABLE IF NOT EXISTS exams (
 	FOREIGN KEY(created_by) REFERENCES users (id), 
 	FOREIGN KEY(approval_id) REFERENCES approval_requests (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS leave_requests (
 	id UUID NOT NULL, 
@@ -766,9 +758,7 @@ CREATE TABLE IF NOT EXISTS leave_requests (
 	FOREIGN KEY(requester_id) REFERENCES users (id), 
 	FOREIGN KEY(approval_id) REFERENCES approval_requests (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS lesson_plans (
 	id UUID NOT NULL, 
@@ -791,9 +781,7 @@ CREATE TABLE IF NOT EXISTS lesson_plans (
 	FOREIGN KEY(teacher_id) REFERENCES users (id), 
 	FOREIGN KEY(approval_id) REFERENCES approval_requests (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS messages (
 	id UUID NOT NULL, 
@@ -807,11 +795,9 @@ CREATE TABLE IF NOT EXISTS messages (
 	FOREIGN KEY(sender_id) REFERENCES users (id), 
 	FOREIGN KEY(file_id) REFERENCES file_assets (id)
 )
-
 ;
 
 CREATE INDEX IF NOT EXISTS ix_messages_conversation_id ON messages (conversation_id);
-
 
 CREATE TABLE IF NOT EXISTS notification_reads (
 	id UUID NOT NULL, 
@@ -823,13 +809,11 @@ CREATE TABLE IF NOT EXISTS notification_reads (
 	FOREIGN KEY(notification_id) REFERENCES notifications (id) ON DELETE CASCADE, 
 	FOREIGN KEY(user_id) REFERENCES users (id)
 )
-
 ;
-
-CREATE INDEX IF NOT EXISTS ix_notification_reads_notification_id ON notification_reads (notification_id);
 
 CREATE INDEX IF NOT EXISTS ix_notification_reads_user_id ON notification_reads (user_id);
 
+CREATE INDEX IF NOT EXISTS ix_notification_reads_notification_id ON notification_reads (notification_id);
 
 CREATE TABLE IF NOT EXISTS sections (
 	id UUID NOT NULL, 
@@ -848,11 +832,9 @@ CREATE TABLE IF NOT EXISTS sections (
 	FOREIGN KEY(class_id) REFERENCES school_classes (id), 
 	FOREIGN KEY(class_teacher_user_id) REFERENCES users (id)
 )
-
 ;
 
 CREATE INDEX IF NOT EXISTS ix_sections_class_teacher_user_id ON sections (class_teacher_user_id);
-
 
 CREATE TABLE IF NOT EXISTS task_events (
 	id UUID NOT NULL, 
@@ -871,13 +853,11 @@ CREATE TABLE IF NOT EXISTS task_events (
 	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
 	FOREIGN KEY(actor_id) REFERENCES users (id)
 )
-
 ;
-
-CREATE INDEX IF NOT EXISTS ix_task_events_client_ref ON task_events (client_ref);
 
 CREATE INDEX IF NOT EXISTS ix_task_events_task_id ON task_events (task_id);
 
+CREATE INDEX IF NOT EXISTS ix_task_events_client_ref ON task_events (client_ref);
 
 CREATE TABLE IF NOT EXISTS announcement_replies (
 	id UUID NOT NULL, 
@@ -890,11 +870,9 @@ CREATE TABLE IF NOT EXISTS announcement_replies (
 	FOREIGN KEY(announcement_id) REFERENCES announcements (id), 
 	FOREIGN KEY(user_id) REFERENCES users (id)
 )
-
 ;
 
 CREATE INDEX IF NOT EXISTS ix_announcement_replies_announcement_id ON announcement_replies (announcement_id);
-
 
 CREATE TABLE IF NOT EXISTS announcement_responses (
 	id UUID NOT NULL, 
@@ -906,11 +884,9 @@ CREATE TABLE IF NOT EXISTS announcement_responses (
 	FOREIGN KEY(announcement_id) REFERENCES announcements (id), 
 	FOREIGN KEY(user_id) REFERENCES users (id)
 )
-
 ;
 
 CREATE INDEX IF NOT EXISTS ix_announcement_responses_announcement_id ON announcement_responses (announcement_id);
-
 
 CREATE TABLE IF NOT EXISTS marks_batches (
 	id UUID NOT NULL, 
@@ -930,9 +906,7 @@ CREATE TABLE IF NOT EXISTS marks_batches (
 	FOREIGN KEY(teacher_id) REFERENCES users (id), 
 	FOREIGN KEY(approval_id) REFERENCES approval_requests (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS students (
 	id UUID NOT NULL, 
@@ -961,15 +935,13 @@ CREATE TABLE IF NOT EXISTS students (
 	FOREIGN KEY(parent_user_id) REFERENCES users (id), 
 	FOREIGN KEY(student_user_id) REFERENCES users (id)
 )
-
 ;
-
-CREATE INDEX IF NOT EXISTS ix_students_student_user_id ON students (student_user_id);
 
 CREATE INDEX IF NOT EXISTS ix_students_placement_status ON students (placement_status);
 
-CREATE INDEX IF NOT EXISTS ix_students_section_id ON students (section_id);
+CREATE INDEX IF NOT EXISTS ix_students_student_user_id ON students (student_user_id);
 
+CREATE INDEX IF NOT EXISTS ix_students_section_id ON students (section_id);
 
 CREATE TABLE IF NOT EXISTS substitute_duties (
 	id UUID NOT NULL, 
@@ -997,11 +969,9 @@ CREATE TABLE IF NOT EXISTS substitute_duties (
 	FOREIGN KEY(assigned_by) REFERENCES users (id), 
 	FOREIGN KEY(revoked_by) REFERENCES users (id)
 )
-
 ;
 
 CREATE INDEX IF NOT EXISTS ix_substitute_duties_teacher_date ON substitute_duties (campus_id, teacher_user_id, duty_date);
-
 
 CREATE TABLE IF NOT EXISTS admissions (
 	id UUID NOT NULL, 
@@ -1071,9 +1041,7 @@ CREATE TABLE IF NOT EXISTS admissions (
 	FOREIGN KEY(enrolled_student_id) REFERENCES students (id), 
 	FOREIGN KEY(parent_user_id) REFERENCES users (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS document_records (
 	id UUID NOT NULL, 
@@ -1096,9 +1064,7 @@ CREATE TABLE IF NOT EXISTS document_records (
 	FOREIGN KEY(employee_id) REFERENCES hr_employees (id), 
 	FOREIGN KEY(created_by) REFERENCES users (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS guardians (
 	id UUID NOT NULL, 
@@ -1112,9 +1078,7 @@ CREATE TABLE IF NOT EXISTS guardians (
 	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
 	FOREIGN KEY(student_id) REFERENCES students (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS mark_entries (
 	id UUID NOT NULL, 
@@ -1128,9 +1092,7 @@ CREATE TABLE IF NOT EXISTS mark_entries (
 	FOREIGN KEY(batch_id) REFERENCES marks_batches (id), 
 	FOREIGN KEY(student_id) REFERENCES students (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS student_attendance (
 	id UUID NOT NULL, 
@@ -1145,6 +1107,8 @@ CREATE TABLE IF NOT EXISTS student_attendance (
 	check_in_time VARCHAR(20), 
 	check_out_time VARCHAR(20), 
 	marked_by_user_id UUID, 
+	source VARCHAR(10) DEFAULT 'manual' NOT NULL, 
+	source_ref VARCHAR(80), 
 	created_at TIMESTAMP WITH TIME ZONE NOT NULL, 
 	updated_at TIMESTAMP WITH TIME ZONE, 
 	PRIMARY KEY (id), 
@@ -1153,9 +1117,7 @@ CREATE TABLE IF NOT EXISTS student_attendance (
 	FOREIGN KEY(student_id) REFERENCES students (id), 
 	FOREIGN KEY(marked_by_user_id) REFERENCES users (id)
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS tc_requests (
 	id UUID NOT NULL, 
@@ -1183,11 +1145,9 @@ CREATE TABLE IF NOT EXISTS tc_requests (
 	FOREIGN KEY(student_id) REFERENCES students (id), 
 	FOREIGN KEY(created_by) REFERENCES users (id)
 )
-
 ;
 
 CREATE INDEX IF NOT EXISTS ix_tc_requests_student_id ON tc_requests (student_id);
-
 
 CREATE TABLE IF NOT EXISTS admission_referrals (
 	id UUID NOT NULL, 
@@ -1205,9 +1165,7 @@ CREATE TABLE IF NOT EXISTS admission_referrals (
 	UNIQUE (admission_id), 
 	FOREIGN KEY(admission_id) REFERENCES admissions (id) ON DELETE CASCADE
 )
-
 ;
-
 
 CREATE TABLE IF NOT EXISTS document_items (
 	id UUID NOT NULL, 
@@ -1226,13 +1184,11 @@ CREATE TABLE IF NOT EXISTS document_items (
 	FOREIGN KEY(file_id) REFERENCES file_assets (id), 
 	FOREIGN KEY(uploaded_by) REFERENCES users (id)
 )
-
 ;
-
-CREATE INDEX IF NOT EXISTS ix_document_items_file_id ON document_items (file_id);
 
 CREATE INDEX IF NOT EXISTS ix_document_items_record_id ON document_items (record_id);
 
+CREATE INDEX IF NOT EXISTS ix_document_items_file_id ON document_items (file_id);
 
 CREATE TABLE IF NOT EXISTS tc_request_nocs (
 	id UUID NOT NULL, 
@@ -1252,15 +1208,13 @@ CREATE TABLE IF NOT EXISTS tc_request_nocs (
 	FOREIGN KEY(tc_request_id) REFERENCES tc_requests (id), 
 	FOREIGN KEY(decided_by) REFERENCES users (id)
 )
-
 ;
-
-CREATE INDEX IF NOT EXISTS ix_tc_request_nocs_tc_request_id ON tc_request_nocs (tc_request_id);
 
 CREATE INDEX IF NOT EXISTS ix_tc_request_nocs_campus_id ON tc_request_nocs (campus_id);
 
-INSERT INTO alembic_version (version_num) VALUES ('0026_audit_logs_ip_ua')
+CREATE INDEX IF NOT EXISTS ix_tc_request_nocs_tc_request_id ON tc_request_nocs (tc_request_id);
+
+INSERT INTO alembic_version (version_num) VALUES ('0032_essl_device_requests')
 ON CONFLICT (version_num) DO NOTHING;
 
 COMMIT;
-

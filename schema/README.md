@@ -4,8 +4,15 @@ Files in this folder are **code-derived** deployment artifacts for an empty Post
 
 | File | Purpose |
 |------|---------|
-| `postgresql_schema_head.sql` | Full `CREATE TABLE` DDL for all **56** registered application tables + indexes, stamped as Alembic `0026_audit_logs_ip_ua` |
+| `postgresql_schema_head.sql` | Full `CREATE TABLE` DDL for all registered application tables + indexes, stamped as Alembic `0032_essl_device_requests` |
 | `schema_manifest.json` | Machine-readable table list + head revision |
+
+Regenerate after model/migration changes:
+
+```bash
+cd backend
+python scripts/generate_postgresql_schema_head.py
+```
 
 ## Who uses this
 
