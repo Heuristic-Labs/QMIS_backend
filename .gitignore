@@ -1,9 +1,7 @@
-.env
+﻿.env
 .venv
 __pycache__/
 .pytest_cache/
 *.db
-
-# Local staging secrets
 .env.staging
-
+uploads/
