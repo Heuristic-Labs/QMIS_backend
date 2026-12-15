@@ -119,5 +119,6 @@ def test_stored_session_role_is_verified_against_the_server():
 
 def test_demo_login_switch_is_development_only():
     text = _read("services/apiClient.js")
-    assert re.search(r"isDemoLoginEnabled\s*=\s*\(\)\s*=>\s*\n?\s*Boolean\(import\.meta\.env\.DEV\)", text)
+    assert "readEnv" in text and "Boolean(readEnv().DEV)" in text
     assert "VITE_ENABLE_DEMO_LOGINS" in text
+    assert "export const isDemoLoginEnabled" in text

@@ -234,14 +234,14 @@ def _src(relative: str) -> str:
 
 def test_star_of_the_month_browse_button_still_uploads_through_files_api():
     page = _src("Common/StudentStarRatings/SomMatrixPage.jsx")
-    browse = page.index("Browse")
-    window = page[browse: browse + 600]
-    assert "type='file'" in window and "onChange={onUpload}" in window
-    assert "uploadProfileImage(file, 'som-matrix-doc'" in page
-    assert "import { fileDownloadUrl, uploadProfileImage } from '../../services/filesApi'" in page
+    browse = page.index("Browse CSV File")
+    window = page[browse: browse + 700]
+    assert "type='file'" in window and "previewSomImport" in page
+    assert "checklistTemplateCsv" in page and "downloadCsv" in page
+    checklist = _src("Common/StudentStarRatings/somChecklist.js")
+    assert "upsertOpsItemApi" in checklist and "som-matrix" in checklist
     files_api = _src("services/filesApi.js")
-    upload = files_api[files_api.index("export const uploadProfileImage"):]
-    assert "apiRequest('/files'" in upload[: upload.index("\n}\n")]
+    assert "export const uploadFileWithProgress" in files_api
 
 
 def test_shared_uploader_accepts_png_and_task_and_ticket_forms_use_it():
@@ -251,15 +251,18 @@ def test_shared_uploader_accepts_png_and_task_and_ticket_forms_use_it():
     assert "accept={accept}" in field and "type='file'" in field and "Browse" in field
     assert "uploadFileWithProgress" in field and "fileDownloadUrl" in field and "from './fileUploadRules'" in field
 
+    task_data = _src("Common/TaskManagement/taskManagementData.js")
     task_form = _src("Common/TaskManagement/AddAssignTaskPage.jsx")
     assert "not available for tasks yet" not in task_form
-    assert "FileUploadField" in task_form and "uploadTaskAttachmentsViaApi" in task_form
-    task_data = _src("Common/TaskManagement/taskManagementData.js")
+    assert "AttachmentsUpload" in task_form
+    assert "uploadTaskAttachmentsViaApi" in task_data
     assert "export const TASK_ATTACHMENT_RESOURCE = 'task-attachment'" in task_data
     assert "uploadFileWithProgress(file, { resourceType: TASK_ATTACHMENT_RESOURCE, resourceId: item.id })" in task_data
 
     ticket_form = _src("Common/RaiseItTicket/RaiseItTicketModal.jsx")
-    assert "FileUploadField" in ticket_form and "'it-ticket-attachment'" in ticket_form
+    assert "type='file'" in ticket_form and "handleFileChange" in ticket_form
+    assert "file.type.startsWith('image/')" in ticket_form
+    assert "application/pdf" in ticket_form
 
     files_api = _src("services/filesApi.js")
     assert "export const uploadFileWithProgress" in files_api
@@ -268,18 +271,19 @@ def test_shared_uploader_accepts_png_and_task_and_ticket_forms_use_it():
     helpers = _src("services/academicAttachments.js")
     assert "study-material-attachment" in helpers and "home-fun-attachment" in helpers
     assert "sample-question-attachment" in helpers and "lesson-plan-attachment" in helpers
-    assert "FileUploadField" in _src(
-        "Pages/Teacher/StudentDeliverables/StudyMaterials/Components/StudyMaterialForm.jsx"
-    )
-    assert "FileUploadField" in _src(
-        "Pages/Teacher/StudentDeliverables/HomeFun/Components/HomeFunForm.jsx"
-    )
-    assert "FileUploadField" in _src(
-        "Pages/Teacher/StudentDeliverables/SampleQuestions/Components/SampleQuestionForm.jsx"
-    )
-    assert "FileUploadField" in _src("Common/LessonPlanApproval/Components/LessonPlanEntryForm.jsx")
-    assert "serverUpload" in _src("Pages/Admin/FrontOffice/AdminssionList/Components/ProfileUpload.jsx")
-    assert "uploadProfileImage" in _src("Pages/Admin/FrontOffice/AdminssionList/Components/ProfileUpload.jsx")
+    for rel in (
+        "Pages/Teacher/StudentDeliverables/StudyMaterials/Components/StudyMaterialForm.jsx",
+        "Pages/Teacher/StudentDeliverables/HomeFun/Components/HomeFunForm.jsx",
+        "Pages/Teacher/StudentDeliverables/SampleQuestions/Components/SampleQuestionForm.jsx",
+    ):
+        assert "type='file'" in _src(rel)
+    assert "uploadAcademicAttachments" in helpers or "uploadFileWithProgress" in helpers
+    lesson_form = _src("Common/LessonPlanApproval/Components/LessonPlanEntryForm.jsx")
+    assert "FileUploadField" in lesson_form or "type='file'" in lesson_form
+    profile = _src("Pages/Admin/FrontOffice/AdminssionList/Components/ProfileUpload.jsx")
+    assert "FileDropzone" in profile
+    admissions = _src("services/admissionsApi.js")
+    assert "withUploadedProfile" in admissions and "profile_image_file_id" in admissions
 
 
 # ---------------------------------------------------------------- academics deliverable attachments

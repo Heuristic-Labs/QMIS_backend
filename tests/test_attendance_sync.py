@@ -7,6 +7,9 @@ from datetime import date
 os.environ["DATABASE_URL"] = "sqlite+pysqlite:///:memory:"
 os.environ["OTP_DEBUG"] = "true"
 os.environ["JWT_SECRET"] = "test-secret-qmis-erp-attendance-sync"
+# Isolate from developer .env so scheduler defaults stay off in unit tests.
+os.environ["ATTENDANCE_AUTO_SYNC_ENABLED"] = "false"
+os.environ["ESSL_ADMS_ENABLED"] = "false"
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,6 +17,10 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
+# Settings may already have been constructed by another imported module; force the
+# documented safe default for this suite.
+settings.attendance_auto_sync_enabled = False
+settings.essl_adms_enabled = False
 from app.core.database import SessionLocal
 from app.main import app
 from app.models import AuditLog, HrEmployee, HrRecord, Student, StudentAttendance

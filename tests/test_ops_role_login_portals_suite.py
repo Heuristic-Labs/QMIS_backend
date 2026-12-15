@@ -38,7 +38,7 @@ SHEET_MAP = [
 
 SEED_LOGINS = [
     ("pro", settings.pro_seed_email, settings.pro_seed_password, "/pro/dashboard"),
-    ("cctv", settings.cctv_seed_email, settings.cctv_seed_password, "/cctv-room/dashboard"),
+    ("cctv", settings.cctv_seed_email, settings.cctv_seed_password, "/cctv/dashboard"),
     ("fileroom", settings.fileroom_seed_email, settings.fileroom_seed_password, "/file-room/dashboard"),
     ("transportmanager", "transportmanager@qmis.edu", "transport123", "/transport-manager/dashboard"),
     ("housekeepingmanager", "housekeepingmanager@qmis.edu", "housekeeping123", "/housekeeping-manager/dashboard"),
@@ -70,7 +70,7 @@ def test_frontend_role_constants_and_home_paths():
     for code in ("pro", "cctv", "fileroom", "transportmanager", "housekeepingmanager", "maintenancemanager"):
         assert f"'{code}'" in ROLES_JS or f'"{code}"' in ROLES_JS
     assert "[ROLES.PRO]: '/pro/dashboard'" in AUTH
-    assert "[ROLES.CCTV]: '/cctv-room/dashboard'" in AUTH
+    assert "[ROLES.CCTV]: '/cctv/dashboard'" in AUTH
     assert "[ROLES.FILE_ROOM]: '/file-room/dashboard'" in AUTH
     assert "[ROLES.TRANSPORT_MANAGER]: '/transport-manager/dashboard'" in AUTH
     assert "[ROLES.HOUSEKEEPING_MANAGER]: '/housekeeping-manager/dashboard'" in AUTH

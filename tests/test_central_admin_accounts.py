@@ -87,7 +87,7 @@ def test_config_targets_central_emails_and_roles():
 
 def test_frontend_homes_for_admin_and_superadmin():
     assert "[ROLES.SUPER_ADMIN]: '/super-admin/dashboard'" in AUTH
-    assert "[ROLES.ADMIN]: '/admin/front-office/admission-list'" in AUTH
+    assert "[ROLES.ADMIN]: '/admin/dashboard'" in AUTH
     assert "superadminerp@gmail.com" in AUTH
 
 

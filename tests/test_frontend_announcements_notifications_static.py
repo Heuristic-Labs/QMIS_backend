@@ -17,7 +17,8 @@ def _read(relative: str) -> str:
 def test_announcements_are_held_in_memory_in_api_mode():
     source = _read("Common/Announcement/announcementData.js")
     assert "let apiAnnouncements = []" in source
-    assert "roleKey !== HR_ROLE && canUseAnnouncementsApi()" in source  # the HR portal keeps its own store
+    assert "export const usesAnnouncementsApi = (_roleKey) => canUseAnnouncementsApi()" in source
+    assert "normalizeRole(roleKey) === HR_ROLE" in source  # HR portal keeps its own store
     # server data is never written to browser storage by the API paths
     api_section = source[source.index("let apiAnnouncements") : source.index("export const getAnnouncementsForRole")]
     assert "localStorage.setItem" not in api_section and "sessionStorage" not in api_section
@@ -67,10 +68,11 @@ def test_admin_notifications_page_reads_the_server_in_api_mode_and_keeps_sample_
     page = _read("Pages/Admin/Notification/Notifications.jsx")
     assert "canUseNotificationsApi()" in page and "listNotificationsApi()" in page
     assert "markNotificationReadApi(record.id)" in page
-    # the hard-coded cards are only used when there is no backend session
+    # offline path must not fabricate demo notifications
     no_session_branch = page.split("if (!api) {")[1].split("if (answer.key !== requestKey)")[0]
-    assert "notifications={NOTIFICATIONS}" in no_session_branch
-    assert page.count("notifications={NOTIFICATIONS}") == 1
+    assert "notifications={[]}" in no_session_branch
+    assert "IntegrationNotice" in no_session_branch
+    assert "NOTIFICATIONS" not in page
     assert "notifications={answer.items}" in page
     # nothing from the server is written to the browser
     assert "localStorage" not in page and "sessionStorage" not in page

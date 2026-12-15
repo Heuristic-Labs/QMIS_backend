@@ -250,15 +250,18 @@ def test_frontend_registry_maps_maintenance_storage_keys():
     routes = (SRC / "Routes" / "MaintenanceManagerRoutes.jsx").read_text(encoding="utf-8")
     assert "/maintenance-manager/duty-allotment" in routes
     assert "/maintenance-manager/schedules" in routes
-    assert "/maintenance-manager/checklists" in routes
-    assert "/maintenance-manager/tickets" in routes
-    assert "/maintenance-manager/materials" in routes
-    assert "/maintenance-manager/store-requests" in routes
+    assert "/maintenance-manager/equipment-inspections" in routes
+    assert "/maintenance-manager/requests-approvals" in routes
+    assert "/maintenance-manager/inventory" in routes
+    assert "/maintenance-manager/movements" in routes
     assert "/maintenance-manager/inventory-requirement" in routes
     assert "/maintenance-manager/purchase-workflow" in routes
     assert "/maintenance-manager/broadcast" in routes
+    assert "/maintenance-manager/checklists" not in routes
     hk_routes = (SRC / "Routes" / "HousekeepingManagerRoutes.jsx").read_text(encoding="utf-8")
-    assert "/housekeeping-manager/checklists" in hk_routes
+    assert "/housekeeping-manager/schedules" in hk_routes
+    assert "/housekeeping-manager/duty-allotment" in hk_routes
+    assert "/housekeeping-manager/checklists" not in hk_routes
 
 
 def test_maintenance_store_and_hk_checklist_collections_persist_isolated(client):

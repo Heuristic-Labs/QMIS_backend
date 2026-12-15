@@ -42,6 +42,7 @@ STATE_COLLECTIONS = (
     "transportCompliance",
     "transportSalaries",
     "approvals",
+    "refunds",
     "sequence",
     "meta",
 )

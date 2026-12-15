@@ -6,6 +6,8 @@ import importlib.util
 import os
 from pathlib import Path
 
+import pytest
+
 os.environ.setdefault("ENVIRONMENT", "development")
 os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
 
@@ -25,6 +27,11 @@ def _load():
 
 def test_excel_122_body_resolves_to_120_staff_aligned_with_seed():
     module = _load()
+    if not Path(module.XLSX).is_file():
+        pytest.skip(
+            f"Staff Excel fixture missing at {module.XLSX}. "
+            "Reconciliation counts require the redacted Queen Mira roster workbook."
+        )
     rec = module.build_report()
     assert rec.excel_body_rows_under_header == 122
     assert rec.excel_blank_rows == 1

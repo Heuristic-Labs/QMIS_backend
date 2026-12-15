@@ -35,7 +35,9 @@ from app.services.staff_login_provision import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-HR_SEED = REPO_ROOT / "src" / "Pages" / "HR" / "domain" / "hrSeed.js"
+# Live hrSeed.js was slimmed to demo EMP-2026 rows; provision tests use the frozen
+# EMP-QMIS snapshot captured when the 120-staff Queen Mira roster was in-tree.
+HR_SEED = Path(__file__).resolve().parent / "fixtures" / "hrSeed_emp_qmis_snapshot.js"
 
 
 @pytest.fixture()

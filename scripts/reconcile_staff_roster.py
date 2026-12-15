@@ -33,7 +33,10 @@ from app.services.staff_login_provision import (  # noqa: E402
     load_roster_from_hr_seed,
 )
 
-HR_SEED = REPO_ROOT / "src" / "Pages" / "HR" / "domain" / "hrSeed.js"
+# Prefer the frozen EMP-QMIS snapshot used by provision tests; fall back to live hrSeed.
+_SNAPSHOT = REPO_ROOT / "backend" / "tests" / "fixtures" / "hrSeed_emp_qmis_snapshot.js"
+_LIVE_SEED = REPO_ROOT / "src" / "Pages" / "HR" / "domain" / "hrSeed.js"
+HR_SEED = _SNAPSHOT if _SNAPSHOT.is_file() else _LIVE_SEED
 REPORT_PATH = (
     REPO_ROOT / "docs" / "08_Audit_And_Reports" / "Historical_Audits" / "Staff_Reconciliation_Report.md"
 )
