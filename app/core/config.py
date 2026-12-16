@@ -122,6 +122,13 @@ class Settings(BaseSettings):
     whatsapp_template_fee_due: str = ""
     whatsapp_template_payment_link: str = ""
     whatsapp_template_result: str = ""
+    # Other approved AskEva templates (used only when the matching feature calls them).
+    whatsapp_template_gatepass_out: str = ""
+    whatsapp_template_gatepass_in: str = ""
+    whatsapp_template_appointment: str = ""
+    whatsapp_template_otp: str = ""
+    whatsapp_template_parent_id_card: str = ""
+    whatsapp_template_status_update: str = ""
     # RFID / eSSL punch import — off until school confirms.
     rfid_import_enabled: bool = False
     # Live ADMS (iClock) listener for eSSL X990 push. Also accepted when rfid_import_enabled is on.

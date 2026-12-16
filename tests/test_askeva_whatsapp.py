@@ -124,3 +124,71 @@ def test_fee_receipt_never_falls_back_to_welcome_template(monkeypatch):
         assert result["status"] == FAILED
         assert post.call_count == 1
         assert post.call_args.kwargs["json"]["type"] == "text"
+
+
+def test_template_payload_media_header_button_and_named_params():
+    from app.services.integrations import whatsapp_events as ev
+
+    otp = ev.otp_message(code="123456")
+    payload = askeva.template_payload(
+        to_phone="9876543210", template_name="login_otp", body_params=otp["params"], **otp["extras"]
+    )
+    kinds = [c["type"] for c in payload["template"]["components"]]
+    assert kinds == ["body", "button"]
+    assert payload["template"]["components"][1]["parameters"][0]["text"] == "123456"
+    assert otp["force_template"] is True
+
+    appt = ev.appointment_message(visitor_name="Ravi", qr_document_url="https://x.test/qr.pdf")
+    payload = askeva.template_payload(
+        to_phone="9876543210", template_name="school_appointment", body_params=appt["params"], **appt["extras"]
+    )
+    header, body = payload["template"]["components"]
+    assert header["type"] == "header" and header["parameters"][0]["document"]["link"] == "https://x.test/qr.pdf"
+    assert body["parameters"][0]["parameter_name"] == "name"
+
+    video = ev.status_update_message(video_url="https://x.test/v.mp4")
+    payload = askeva.template_payload(
+        to_phone="9876543210", template_name="statusapr5", body_params=video["params"], **video["extras"]
+    )
+    assert [c["type"] for c in payload["template"]["components"]] == ["header"]
+
+
+def test_gatepass_builders_match_template_variable_counts():
+    from app.services.integrations import whatsapp_events as ev
+
+    out = ev.gatepass_out_message(
+        visitor_name="A", pass_no="GP1", designation="Vendor", persons=2,
+        date_label="16 Dec 2026", in_time="10:00", out_time="11:00", purpose="Delivery",
+    )
+    inn = ev.gatepass_in_message(
+        visitor_name="A", pass_no="GP1", designation="Vendor", persons=2,
+        date_label="16 Dec 2026", in_time="10:00", purpose="Delivery",
+    )
+    assert len(out["params"]) == 8
+    assert len(inn["params"]) == 7
+
+
+def test_send_whatsapp_template_with_extras_sends_header(monkeypatch):
+    from app.services.integrations import whatsapp_events as ev
+
+    monkeypatch.setattr(notify_mod.settings, "integrations_mode", "live")
+    monkeypatch.setattr(notify_mod.settings, "whatsapp_api_url", "https://backend.askeva.io/v1/message/send-message")
+    monkeypatch.setattr(notify_mod.settings, "whatsapp_api_token", "test-token")
+    monkeypatch.setattr(notify_mod.settings, "whatsapp_template_appointment", "school_appointment")
+    msg = ev.appointment_message(visitor_name="Ravi", qr_document_url="https://x.test/qr.pdf")
+    fake = MagicMock()
+    fake.status_code = 200
+    fake.text = "{}"
+    with patch("app.services.integrations.askeva.httpx.post", return_value=fake) as post:
+        result = notify_mod.send_whatsapp(
+            to_phone="9876543210",
+            text=msg["text"],
+            event=msg["event"],
+            template_params=msg["params"],
+            template_extras=msg["extras"],
+            force_template=msg["force_template"],
+        )
+    assert result["status"] == SENT and result["mode"] == "template"
+    sent = post.call_args.kwargs["json"]
+    assert sent["template"]["name"] == "school_appointment"
+    assert sent["template"]["components"][0]["type"] == "header"

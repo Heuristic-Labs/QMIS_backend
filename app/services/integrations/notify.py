@@ -128,7 +128,14 @@ def _whatsapp_failure(detail: str, *, event: str | None = None) -> dict:
     }
 
 
-def _askeva_post(*, phone: str, text: str, template_name: str | None, template_params: list[str] | None):
+def _askeva_post(
+    *,
+    phone: str,
+    text: str,
+    template_name: str | None,
+    template_params: list[str] | None,
+    template_extras: dict | None = None,
+):
     from app.services.integrations import askeva
 
     return askeva.send_message(
@@ -139,6 +146,7 @@ def _askeva_post(*, phone: str, text: str, template_name: str | None, template_p
         template_name=template_name,
         template_language=settings.whatsapp_template_language or "en",
         template_params=template_params,
+        template_extras=template_extras if template_name else None,
     )
 
 
@@ -150,8 +158,13 @@ def send_whatsapp(
     template_name: str | None = None,
     template_params: list[str] | None = None,
     force_template: bool = False,
+    template_extras: dict | None = None,
 ) -> dict:
     """Send WhatsApp with event-correct body text.
+
+    template_extras (optional, template sends only): {"header": {...media...},
+    "button_url_params": [...], "body_param_names": [...]} for templates with a media
+    header, a dynamic URL button (OTP) or named variables. See askeva.template_payload.
 
     Prefer free-form text (correct payment / due / result wording). If AskEva rejects
     with session-closed, fall back to the event's approved template when configured.
@@ -235,6 +248,7 @@ def send_whatsapp(
                         text=text,
                         template_name=resolved_template,
                         template_params=template_params,
+                        template_extras=template_extras,
                     )
                     if response.status_code < 400:
                         return {
@@ -261,6 +275,7 @@ def send_whatsapp(
                 text=text,
                 template_name=resolved_template,
                 template_params=template_params,
+                template_extras=template_extras,
             )
             if response.status_code >= 400:
                 try:

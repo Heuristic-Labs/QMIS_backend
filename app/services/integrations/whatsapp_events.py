@@ -19,6 +19,12 @@ EVENT_FEE_DUE = "fee_due"
 EVENT_PAYMENT_LINK = "payment_link"
 EVENT_RESULT = "result"
 EVENT_GENERIC = "generic"
+EVENT_GATEPASS_OUT = "gatepass_out"
+EVENT_GATEPASS_IN = "gatepass_in"
+EVENT_APPOINTMENT = "appointment"
+EVENT_OTP = "otp"
+EVENT_PARENT_ID_CARD = "parent_id_card"
+EVENT_STATUS_UPDATE = "status_update"
 
 
 def template_for_event(event: str | None) -> str:
@@ -33,6 +39,12 @@ def template_for_event(event: str | None) -> str:
         EVENT_PAYMENT_LINK: settings.whatsapp_template_payment_link,
         EVENT_RESULT: settings.whatsapp_template_result,
         EVENT_GENERIC: settings.whatsapp_template_name,
+        EVENT_GATEPASS_OUT: settings.whatsapp_template_gatepass_out,
+        EVENT_GATEPASS_IN: settings.whatsapp_template_gatepass_in,
+        EVENT_APPOINTMENT: settings.whatsapp_template_appointment,
+        EVENT_OTP: settings.whatsapp_template_otp,
+        EVENT_PARENT_ID_CARD: settings.whatsapp_template_parent_id_card,
+        EVENT_STATUS_UPDATE: settings.whatsapp_template_status_update,
     }
     named = str(mapping.get(key) or "").strip()
     if named:
@@ -135,3 +147,115 @@ def enrollment_message(*, student_name: str, class_name: str, admission_code: st
         admission_code=admission_code,
     )
     return text, [student_name or "Parent", class_name, admission_code]
+
+
+# ---------------------------------------------------------------------------
+# Other approved AskEva templates (built now, called by features later).
+# Each builder returns {"text", "params", "extras", "force_template", "event"}; pass them to
+# notify.send_whatsapp(to_phone=..., text=..., event=..., template_params=..., template_extras=...,
+# force_template=...). Variable order matches the approved templates in the AskEva account.
+# Templates with a media header or URL button cannot be sent as free text -> force_template=True.
+# ---------------------------------------------------------------------------
+
+
+def _clean(value: object, fallback: str = "-") -> str:
+    text = str(value if value is not None else "").strip()
+    return text or fallback
+
+
+def gatepass_out_message(
+    *,
+    visitor_name: str,
+    pass_no: str,
+    designation: str,
+    persons: object,
+    date_label: str,
+    in_time: str,
+    out_time: str,
+    purpose: str,
+) -> dict:
+    """AskEva `gatepass_out` (8 variables)."""
+    params = [
+        _clean(visitor_name, "Visitor"),
+        _clean(pass_no),
+        _clean(designation),
+        _clean(persons, "1"),
+        _clean(date_label),
+        _clean(in_time),
+        _clean(out_time),
+        _clean(purpose),
+    ]
+    text = (
+        f"*Gate Pass - Exit*\nHi {params[0]},\nPass No: {params[1]}\nDesignation: {params[2]}\n"
+        f"No. of Persons: {params[3]}\nDate: {params[4]}\nIn Time: {params[5]}\nOut Time: {params[6]}\n"
+        f"Purpose of Visit: {params[7]}\nThank you!\n{settings.school_display_name}"
+    )
+    return {"text": text, "params": params, "extras": None, "force_template": False, "event": EVENT_GATEPASS_OUT}
+
+
+def gatepass_in_message(
+    *,
+    visitor_name: str,
+    pass_no: str,
+    designation: str,
+    persons: object,
+    date_label: str,
+    in_time: str,
+    purpose: str,
+) -> dict:
+    """AskEva `gatepass_in` (7 variables)."""
+    params = [
+        _clean(visitor_name, "Visitor"),
+        _clean(pass_no),
+        _clean(designation),
+        _clean(persons, "1"),
+        _clean(date_label),
+        _clean(in_time),
+        _clean(purpose),
+    ]
+    text = (
+        f"*Gate Pass - Entry*\nHi {params[0]},\nPass No: {params[1]}\nDesignation: {params[2]}\n"
+        f"No. of Persons: {params[3]}\nDate: {params[4]}\nIn Time: {params[5]}\n"
+        f"Purpose of Visit: {params[6]}\nThank you!\n{settings.school_display_name}"
+    )
+    return {"text": text, "params": params, "extras": None, "force_template": False, "event": EVENT_GATEPASS_IN}
+
+
+def appointment_message(*, visitor_name: str, qr_document_url: str, filename: str = "visitor-pass.pdf") -> dict:
+    """AskEva `school_appointment`: QR document header + {{name}}. Template send only."""
+    name = _clean(visitor_name, "Visitor")
+    text = (
+        f"Hi {name}, your appointment is confirmed! Please show the attached QR code to the security "
+        f"personnel at the school entrance for a hassle-free entry. Thank you! {settings.school_display_name}"
+    )
+    extras = {
+        "header": {"type": "document", "link": str(qr_document_url or "").strip(), "filename": filename},
+        "body_param_names": ["name"],
+    }
+    return {"text": text, "params": [name], "extras": extras, "force_template": True, "event": EVENT_APPOINTMENT}
+
+
+def otp_message(*, code: str) -> dict:
+    """AskEva `login_otp` (AUTHENTICATION): {{1}} = code, and the code again for the copy-code button."""
+    value = _clean(code, "")
+    text = f"{value} is your verification code. For your security, do not share this code."
+    extras = {"button_url_params": [value]}
+    return {"text": text, "params": [value], "extras": extras, "force_template": True, "event": EVENT_OTP}
+
+
+def parent_id_card_message(*, parent_name: str, image_url: str) -> dict:
+    """AskEva `parent_id_card_reference`: image header + {{Name}}. Template send only."""
+    name = _clean(parent_name, "Parent")
+    text = f"Hello {name}\nPlease find the attached Parent ID Card for your reference."
+    extras = {
+        "header": {"type": "image", "link": str(image_url or "").strip()},
+        "body_param_names": ["Name"],
+    }
+    return {"text": text, "params": [name], "extras": extras, "force_template": True, "event": EVENT_PARENT_ID_CARD}
+
+
+def status_update_message(*, video_url: str) -> dict:
+    """AskEva `statusapr5` (MARKETING): video header, no body variables. Send only to opted-in contacts."""
+    text = "A Voice Worth Hearing"
+    extras = {"header": {"type": "video", "link": str(video_url or "").strip()}}
+    return {"text": text, "params": [], "extras": extras, "force_template": True, "event": EVENT_STATUS_UPDATE}

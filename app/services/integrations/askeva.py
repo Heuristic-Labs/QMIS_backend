@@ -48,14 +48,43 @@ def template_payload(
     template_name: str,
     language_code: str = "en",
     body_params: list[str] | None = None,
+    header: dict | None = None,
+    button_url_params: list[str] | None = None,
+    body_param_names: list[str] | None = None,
 ) -> dict:
+    """Build an AskEva template payload.
+
+    header: optional media header, e.g. {"type": "document", "link": "https://...", "filename": "qr.pdf"},
+        {"type": "image", "link": "https://..."} or {"type": "video", "link": "https://..."}.
+    button_url_params: values for a dynamic URL button (e.g. the OTP code for ``login_otp``).
+    body_param_names: names for templates written with named variables ({{name}}); same order as body_params.
+    """
     components = []
+    htype = str((header or {}).get("type") or "").strip().lower()
+    hlink = str((header or {}).get("link") or "").strip()
+    if htype in {"document", "image", "video"} and hlink:
+        media: dict = {"link": hlink}
+        if htype == "document" and (header or {}).get("filename"):
+            media["filename"] = str(header["filename"])
+        components.append({"type": "header", "parameters": [{"type": htype, htype: media}]})
     params = [str(p) for p in (body_params or []) if str(p).strip() != ""]
     if params:
+        names = list(body_param_names or [])
+        body_parameters = []
+        for i, p in enumerate(params):
+            item: dict = {"type": "text", "text": p}
+            if i < len(names) and str(names[i]).strip():
+                item["parameter_name"] = str(names[i]).strip()
+            body_parameters.append(item)
+        components.append({"type": "body", "parameters": body_parameters})
+    button_values = [str(v) for v in (button_url_params or []) if str(v).strip() != ""]
+    if button_values:
         components.append(
             {
-                "type": "body",
-                "parameters": [{"type": "text", "text": p} for p in params],
+                "type": "button",
+                "sub_type": "url",
+                "index": "0",
+                "parameters": [{"type": "text", "text": v} for v in button_values],
             }
         )
     return {
@@ -78,6 +107,7 @@ def send_message(
     template_name: str | None = None,
     template_language: str = "en",
     template_params: list[str] | None = None,
+    template_extras: dict | None = None,
     timeout: float = 20,
 ) -> httpx.Response:
     """POST a text or approved template message to AskEva."""
@@ -85,11 +115,17 @@ def send_message(
     if not phone:
         raise ValueError("missing_recipient_phone")
     if template_name:
+        extras = template_extras or {}
+        # A template with a media header / URL button and no body variables must not get [text] injected.
+        has_extras = bool(extras)
         payload = template_payload(
             to_phone=phone,
             template_name=template_name,
             language_code=template_language,
-            body_params=template_params or [text],
+            body_params=template_params or ([] if has_extras else [text]),
+            header=extras.get("header"),
+            button_url_params=extras.get("button_url_params"),
+            body_param_names=extras.get("body_param_names"),
         )
     else:
         payload = text_payload(to_phone=phone, body=text)
