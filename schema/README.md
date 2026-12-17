@@ -4,7 +4,7 @@ Files in this folder are **code-derived** deployment artifacts for an empty Post
 
 | File | Purpose |
 |------|---------|
-| `postgresql_schema_head.sql` | Full `CREATE TABLE` DDL for all registered application tables + indexes, stamped as Alembic `0032_essl_device_requests` |
+| `postgresql_schema_head.sql` | Full `CREATE TABLE` DDL for all registered application tables + indexes, stamped as Alembic `0033_temp_credential_expiry` |
 | `schema_manifest.json` | Machine-readable table list + head revision |
 
 Regenerate after model/migration changes:

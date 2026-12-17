@@ -17,7 +17,10 @@ class InsecureConfigurationError(ValueError):
 
 class Settings(BaseSettings):
     # hide_input_in_errors: a failed validation must not echo secrets (DB URL, JWT secret) into logs.
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
+    # QMIS_ENV_FILE (e.g. ".env.aws-tunnel") selects an alternate git-ignored env file; default ".env".
+    model_config = SettingsConfigDict(
+        env_file=os.environ.get("QMIS_ENV_FILE") or ".env", extra="ignore", hide_input_in_errors=True
+    )
 
     app_name: str = "QMIS ERP API"
     # Secure by default: anything other than an explicit development value is treated as production.
@@ -85,6 +88,8 @@ class Settings(BaseSettings):
 
     # --- Password policy (applies when a password is set or changed, never at login) ---
     password_min_length: int = 10
+    # Lifetime of a temporary (admin/HR issued) credential. After this it cannot sign in and must be reissued.
+    temp_password_ttl_hours: int = 72
 
     # demo = local outbox + demo Razorpay HMAC (not real merchant). live = real providers.
     integrations_mode: str = ""

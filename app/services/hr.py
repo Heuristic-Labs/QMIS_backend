@@ -11,6 +11,7 @@ from app.models import HrEmployee, HrRecord, Role, User
 from app.deps import permission_codes_for, role_code_for
 from app.permissions.matrix import ALL_ROLES
 from app.services.audit import write_audit
+from app.services.credentials import stamp_temporary_expiry, temporary_expiry
 from app.services.errors import fail
 
 LIST_COLLECTIONS: dict[str, str] = {
@@ -772,7 +773,7 @@ def reset_staff_password(db: Session, actor: User, employee_code: str) -> dict:
         fail(403, "forbidden", "Seed admin accounts cannot be reset from HR.")
     temporary = generate_temporary_password()
     user.password_hash = hash_password(temporary)
-    user.must_change_password = True
+    stamp_temporary_expiry(user)
     user.is_active = True
     row.user_id = user.id
     write_audit(
@@ -791,6 +792,7 @@ def reset_staff_password(db: Session, actor: User, employee_code: str) -> dict:
         "loginEmail": user.email,
         "email": user.email,
         "temporaryPassword": temporary,
+        "temporaryPasswordExpiresAt": user.temp_password_expires_at.isoformat() if user.temp_password_expires_at else None,
         "mustChangePassword": True,
         "deliveryStatus": delivery["status"],
         "message": delivery["message"],
@@ -849,6 +851,7 @@ def _provision_user(db: Session, actor: User, row: HrEmployee) -> str | None:
         password_hash=hash_password(temporary),
         is_active=True,
         must_change_password=True,
+        temp_password_expires_at=temporary_expiry(),
     )
     db.add(user)
     db.flush()

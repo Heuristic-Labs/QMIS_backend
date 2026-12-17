@@ -89,7 +89,7 @@ def test_upgrade_adds_only_substitute_duties_and_downgrade_guards_data(pg):
 
     with pg.begin() as conn:
         conn.execute(text("SET session_replication_role = replica"))  # skip FKs for this scratch row only
-        conn.execute(bad_window.text.replace("'10:45', '10:00'", "'10:00', '10:45'"))
+        conn.execute(text(bad_window.text.replace("'10:45', '10:00'", "'10:00', '10:45'")))
         conn.execute(text("SET session_replication_role = DEFAULT"))
     with pytest.raises(MigrationAborted):
         with pg.begin() as conn:

@@ -16,6 +16,25 @@ os.environ["ENVIRONMENT"] = "development"
 # Privacy fixtures enrol Grade 5 students with their own logins; the grade policy itself is
 # exercised in test_admissions.py with the production value.
 os.environ["STUDENT_LOGIN_MIN_GRADE"] = "1"
+# Never fall back to backend/.env (local staging / candidate) when a test module forgets to pin its DB.
+os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
+# Mandatory database identity check before ANY test executes (see app/core/db_identity.py).
+from app.core.db_identity import UnsafeTestDatabaseError, assert_safe_test_database  # noqa: E402
+
+try:
+    assert_safe_test_database(os.environ["DATABASE_URL"])
+except UnsafeTestDatabaseError as _exc:  # pragma: no cover - safety net
+    raise SystemExit(f"ABORT pytest: {_exc}")
+
+
+def pytest_collection_finish(session):
+    """After every test module (each pins its own DATABASE_URL) is imported, re-check the resolved target."""
+    from app.core.config import settings
+
+    try:
+        assert_safe_test_database(settings.database_url)
+    except UnsafeTestDatabaseError as exc:  # pragma: no cover - safety net
+        pytest.exit(f"ABORT pytest: {exc}", returncode=2)
 
 # Neutralize developer backend/.env secrets so credential-gate tests stay deterministic.
 _CLEAR_ENV_KEYS = (

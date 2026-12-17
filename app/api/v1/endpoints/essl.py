@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.deps import get_current_user, require_any
+from app.deps import get_current_user, permission_codes_for, require_any, role_code_for
 from app.models import User
 from app.services import essl_adms as adms
 from app.services.errors import fail
@@ -18,10 +18,24 @@ from app.services.errors import fail
 router = APIRouter(prefix="/api/v1/essl", tags=["essl"])
 
 
+_LEADERSHIP_ROLES = frozenset({"director", "jointdirector", "principal", "managing_director"})
+
+
+def _allowed_audience(db: Session, user: User, requested: str) -> str:
+    """Clamp the dashboard audience to the caller: HR/admin see all, leadership director/teacher, others teacher."""
+    want = str(requested or "admin").strip().lower()
+    if "hr.read" in set(permission_codes_for(db, user)):
+        return want
+    if role_code_for(db, user) in _LEADERSHIP_ROLES and want in {"director", "managingdirector", "md", "teacher", "coordinator"}:
+        return want
+    return "teacher"
+
+
+
 @router.get("/status")
 def essl_status(
     db: Session = Depends(get_db),
-    user: User = Depends(require_any("ops.read", "attendance.write", "hr.read")),
+    user: User = Depends(require_any("hr.read")),
 ) -> dict:
     _ = user
     return adms.status_snapshot(db)
@@ -29,7 +43,7 @@ def essl_status(
 
 @router.get("/devices")
 def essl_devices(
-    user: User = Depends(require_any("ops.read", "attendance.write", "hr.read")),
+    user: User = Depends(require_any("hr.read")),
 ) -> list[dict]:
     _ = user
     return [dict(d) for d in adms.KNOWN_DEVICES]
@@ -38,7 +52,7 @@ def essl_devices(
 @router.get("/mappings")
 def essl_mappings(
     db: Session = Depends(get_db),
-    user: User = Depends(require_any("ops.read", "attendance.write", "hr.read")),
+    user: User = Depends(require_any("hr.read")),
 ) -> list[dict]:
     _ = user
     campus_id = adms.resolve_campus_id(db)
@@ -49,7 +63,7 @@ def essl_mappings(
 def essl_put_mappings(
     body: list[dict[str, Any]] | dict[str, Any] = Body(...),
     db: Session = Depends(get_db),
-    user: User = Depends(require_any("attendance.write", "hr.write", "ops.write")),
+    user: User = Depends(require_any("hr.write")),
     validateErp: bool = True,
 ) -> dict:
     _ = user
@@ -65,7 +79,7 @@ def essl_put_mappings(
 @router.get("/mappings/report")
 def essl_mapping_report(
     db: Session = Depends(get_db),
-    user: User = Depends(require_any("ops.read", "attendance.write", "hr.read")),
+    user: User = Depends(require_any("hr.read")),
 ) -> dict:
     _ = user
     return adms.mapping_report(db)
@@ -77,15 +91,18 @@ def essl_dashboard_summary(
     db: Session = Depends(get_db),
     user: User = Depends(require_any("ops.read", "attendance.write", "hr.read")),
 ) -> dict:
-    """Biometric KPI snapshot for ERP dashboards. Does not finalize attendance marks."""
-    _ = user
-    return adms.dashboard_summary(db, audience=audience)
+    """Biometric KPI snapshot for ERP dashboards. Does not finalize attendance marks.
+
+    The requested ``audience`` is only a hint: it is clamped to what the caller's role may see, so a
+    teacher cannot request the school-wide admin/HR view.
+    """
+    return adms.dashboard_summary(db, audience=_allowed_audience(db, user, audience))
 
 
 @router.post("/mappings/import-csv")
 async def essl_import_mappings_csv(
     db: Session = Depends(get_db),
-    user: User = Depends(require_any("attendance.write", "hr.write", "ops.write")),
+    user: User = Depends(require_any("hr.write")),
     file: UploadFile = File(...),
     validateErp: bool = True,
 ) -> dict:
@@ -109,7 +126,7 @@ async def essl_import_mappings_csv(
 @router.post("/import-csv")
 async def essl_import_csv(
     db: Session = Depends(get_db),
-    user: User = Depends(require_any("attendance.write", "hr.write", "ops.write")),
+    user: User = Depends(require_any("hr.write")),
     file: UploadFile = File(...),
 ) -> dict:
     """Option A path: upload eTimeTrackLite Log Records Excel/CSV export."""
@@ -129,7 +146,7 @@ async def essl_import_csv(
 @router.post("/ingest-attlog")
 async def essl_ingest_attlog_manual(
     db: Session = Depends(get_db),
-    user: User = Depends(require_any("attendance.write", "hr.write", "ops.write")),
+    user: User = Depends(require_any("hr.write")),
     body: dict[str, Any] = Body(...),
 ) -> dict:
     """Manual ATTLOG paste for lab / pilot without pointing a device yet."""
@@ -203,7 +220,7 @@ def essl_agent_users(
 @router.get("/directory")
 def essl_directory(
     db: Session = Depends(get_db),
-    user: User = Depends(require_any("ops.read", "attendance.write", "hr.read")),
+    user: User = Depends(require_any("hr.read")),
 ) -> dict:
     """eTimeTrackLite user list uploaded by the agent — reference for building mappings."""
     _ = user

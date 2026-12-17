@@ -1,12 +1,12 @@
 -- QMIS ERP PostgreSQL deployment schema
 -- Generated from SQLAlchemy Base.metadata (application models).
--- Compatible with Alembic head intent: 0032_essl_device_requests
+-- Compatible with Alembic head intent: 0033_temp_credential_expiry
 -- DO NOT put secrets in this file.
 -- Apply to an EMPTY database as the app role (or migrate via Alembic after bootstrap).
 --
 -- Recommended empty-DB bootstrap order:
 --   1) psql -f postgresql_schema_head.sql
---   2) alembic stamp 0032_essl_device_requests   # if using Alembic thereafter
+--   2) alembic stamp 0033_temp_credential_expiry   # if using Alembic thereafter
 -- OR keep using Alembic once a true baseline migration exists.
 
 BEGIN;
@@ -151,9 +151,9 @@ CREATE TABLE IF NOT EXISTS hr_records (
 )
 ;
 
-CREATE INDEX IF NOT EXISTS ix_hr_records_collection ON hr_records (collection);
-
 CREATE INDEX IF NOT EXISTS ix_hr_records_campus_id ON hr_records (campus_id);
+
+CREATE INDEX IF NOT EXISTS ix_hr_records_collection ON hr_records (collection);
 
 CREATE TABLE IF NOT EXISTS role_permissions (
 	id UUID NOT NULL, 
@@ -186,6 +186,7 @@ CREATE TABLE IF NOT EXISTS users (
 	password_hash VARCHAR(255) NOT NULL, 
 	is_active BOOLEAN NOT NULL, 
 	must_change_password BOOLEAN NOT NULL, 
+	temp_password_expires_at TIMESTAMP WITH TIME ZONE, 
 	created_at TIMESTAMP WITH TIME ZONE NOT NULL, 
 	PRIMARY KEY (id), 
 	FOREIGN KEY(campus_id) REFERENCES campuses (id), 
@@ -468,9 +469,9 @@ CREATE TABLE IF NOT EXISTS front_office_records (
 )
 ;
 
-CREATE INDEX IF NOT EXISTS ix_front_office_records_campus_id ON front_office_records (campus_id);
-
 CREATE INDEX IF NOT EXISTS ix_front_office_records_collection ON front_office_records (collection);
+
+CREATE INDEX IF NOT EXISTS ix_front_office_records_campus_id ON front_office_records (campus_id);
 
 CREATE TABLE IF NOT EXISTS hr_employees (
 	id UUID NOT NULL, 
@@ -811,9 +812,9 @@ CREATE TABLE IF NOT EXISTS notification_reads (
 )
 ;
 
-CREATE INDEX IF NOT EXISTS ix_notification_reads_user_id ON notification_reads (user_id);
-
 CREATE INDEX IF NOT EXISTS ix_notification_reads_notification_id ON notification_reads (notification_id);
+
+CREATE INDEX IF NOT EXISTS ix_notification_reads_user_id ON notification_reads (user_id);
 
 CREATE TABLE IF NOT EXISTS sections (
 	id UUID NOT NULL, 
@@ -1214,7 +1215,7 @@ CREATE INDEX IF NOT EXISTS ix_tc_request_nocs_campus_id ON tc_request_nocs (camp
 
 CREATE INDEX IF NOT EXISTS ix_tc_request_nocs_tc_request_id ON tc_request_nocs (tc_request_id);
 
-INSERT INTO alembic_version (version_num) VALUES ('0032_essl_device_requests')
+INSERT INTO alembic_version (version_num) VALUES ('0033_temp_credential_expiry')
 ON CONFLICT (version_num) DO NOTHING;
 
 COMMIT;

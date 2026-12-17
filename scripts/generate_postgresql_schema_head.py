@@ -15,7 +15,7 @@ from pathlib import Path
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_ROOT))
 
-HEAD_REVISION = "0032_essl_device_requests"
+HEAD_REVISION = "0033_temp_credential_expiry"
 OUT_SQL = BACKEND_ROOT / "schema" / "postgresql_schema_head.sql"
 OUT_MANIFEST = BACKEND_ROOT / "schema" / "schema_manifest.json"
 

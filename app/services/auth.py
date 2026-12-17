@@ -11,7 +11,7 @@ from app.core.security import create_access_token, hash_password, verify_passwor
 from app.deps import permission_codes_for, role_code_for
 from app.models import Campus, HrEmployee, OtpChallenge, Role, User, UserProfile
 from app.models.base import utcnow
-from app.services import auth_guard
+from app.services import auth_guard, credentials
 from app.services.audit import write_audit
 from app.services.errors import fail
 
@@ -81,6 +81,21 @@ def login(db: Session, email: str, password: str, ip: str = "unknown") -> dict:
         write_audit(db, action="LOGIN_FAILED", entity_type="user", details=normalized)
         db.commit()
         fail(401, "invalid_credentials", "Invalid email or password.")
+    if credentials.temporary_credential_expired(user):
+        # The password was right, but the temporary credential has lapsed: refuse and ask for a reissue.
+        write_audit(
+            db,
+            action="LOGIN_FAILED",
+            entity_type="user",
+            entity_id=str(user.id),
+            details="temporary_credential_expired",
+        )
+        db.commit()
+        fail(
+            401,
+            "temporary_credential_expired",
+            "Your temporary password has expired. Ask HR or an administrator to issue a new one.",
+        )
     auth_guard.record_login_success(normalized)
     write_audit(
         db,
@@ -202,6 +217,7 @@ def change_password(
         fail(422, "weak_password", policy_message)
     user.password_hash = hash_password(new_password)
     user.must_change_password = False
+    user.temp_password_expires_at = None  # the temporary credential is consumed (single use)
     write_audit(
         db,
         action="PASSWORD_CHANGED",

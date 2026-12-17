@@ -26,6 +26,7 @@ from app.core.security import hash_password
 from app.models import HrEmployee, Permission, Role, RolePermission, User, UserProfile
 from app.permissions.matrix import PERMISSIONS
 from app.services.audit import write_audit
+from app.services.credentials import issue_temporary_credential, temporary_expiry
 from app.services.errors import fail
 
 # (role code, label, staff-code prefix). Campus Admin may create these ERP staff logins.
@@ -330,6 +331,7 @@ def create_user(
         password_hash=hash_password(chosen),
         is_active=(status != "Inactive"),
         must_change_password=True,
+        temp_password_expires_at=temporary_expiry(),
     )
     db.add(user)
     db.flush()
@@ -517,21 +519,17 @@ def reset_password(db: Session, actor: User, user_id: str) -> dict:
     user, profile, role = _load_managed(db, actor, user_id)
     if user.id == actor.id:
         fail(403, "forbidden", "Use Change Password for your own account.")
-    temporary = generate_temporary_password()
-    user.password_hash = hash_password(temporary)
-    user.must_change_password = True
-    write_audit(
-        db,
-        action="admin.user.reset_password",
-        entity_type="user",
-        entity_id=str(user.id),
-        actor_id=actor.id,
+    # Replaces the hash (every earlier temporary password stops working) and starts a new expiry window.
+    temporary = issue_temporary_credential(
+        db, user, actor_id=actor.id, action="admin.user.reset_password", details=profile.staff_code,
         campus_id=actor.campus_id,
-        details=profile.staff_code,
     )
     db.commit()
     db.refresh(user)
-    return _serialize(user, profile, role, temporaryPassword=temporary)
+    return _serialize(
+        user, profile, role, temporaryPassword=temporary,
+        temporaryPasswordExpiresAt=user.temp_password_expires_at.isoformat() if user.temp_password_expires_at else None,
+    )
 
 
 # --- roles (read-only) -------------------------------------------------------------------

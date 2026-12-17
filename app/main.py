@@ -1,3 +1,4 @@
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -80,6 +81,12 @@ def init_db() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    if os.environ.get("QMIS_REQUIRE_TEST_DB") == "1":
+        # Set by the E2E/validation runners: refuse to start (before init_db seeds or writes anything)
+        # unless the target database is disposable. See app/core/db_identity.py.
+        from app.core.db_identity import assert_safe_test_database
+
+        assert_safe_test_database(settings.database_url)
     init_db()
     auto_sync = start_attendance_auto_sync()
     try:

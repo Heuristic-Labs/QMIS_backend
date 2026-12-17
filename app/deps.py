@@ -36,6 +36,11 @@ def get_current_user(
     user = db.get(User, user_id)
     if user is None or not user.is_active:
         fail(401, "invalid_token", "Sign in required.")
+    from app.services.credentials import temporary_credential_expired
+
+    if temporary_credential_expired(user):
+        # Also covers sessions opened (or OTP sign-ins made) before the expiry moment.
+        fail(401, "temporary_credential_expired", "Your temporary password has expired. Ask HR or an administrator to issue a new one.")
     if user.must_change_password and request.url.path not in _PASSWORD_CHANGE_ALLOWED_PATHS:
         fail(403, "password_change_required", "Change your password before continuing.")
     return user

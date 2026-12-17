@@ -73,10 +73,22 @@ def password_policy_message(password: str, *, email: str | None = None) -> str |
     return "Password must " + ", ".join(problems) + "."
 
 
+TEMP_PASSWORD_LENGTH = 16
+
+
 def generate_temporary_password() -> str:
-    """Random one-time password for staff accounts (always forced to change on first login)."""
+    """Random one-time password for staff accounts (always forced to change on first login).
+
+    16 characters from a 54-symbol alphabet (look-alike characters removed) is ~92 bits from the OS
+    CSPRNG, with at least one upper-case letter, lower-case letter and digit. There is deliberately no
+    shared prefix: knowing one temporary password reveals nothing about another.
+    """
     while True:
-        body = "".join(secrets.choice(_TEMP_ALPHABET) for _ in range(10))
-        candidate = f"Qmis@{body}"
-        if not password_problems(candidate):
+        candidate = "".join(secrets.choice(_TEMP_ALPHABET) for _ in range(TEMP_PASSWORD_LENGTH))
+        if (
+            re.search(r"[A-Z]", candidate)
+            and re.search(r"[a-z]", candidate)
+            and re.search(r"\d", candidate)
+            and not password_problems(candidate)
+        ):
             return candidate
