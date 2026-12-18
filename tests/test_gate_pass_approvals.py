@@ -45,10 +45,25 @@ def _h(client, who):
 
 
 def _own_child() -> Student:
+    """Test fixture: link a student to parent@ when seed no longer creates ADM-DEMO-001."""
     with SessionLocal() as db:
         parent = db.scalar(select(User).where(User.email == PARENT[0]))
+        assert parent is not None
         child = db.scalar(select(Student).where(Student.parent_user_id == parent.id))
-        assert child is not None
+        if child is None:
+            child = Student(
+                id=uuid.uuid4(),
+                campus_id=parent.campus_id,
+                admission_number=f"ADM-TEST-{uuid.uuid4().hex[:6]}",
+                full_name="Parent Portal Child",
+                class_name="Class 10",
+                section="A",
+                placement_status="placed",
+                parent_user_id=parent.id,
+            )
+            db.add(child)
+            db.commit()
+            db.refresh(child)
         db.expunge(child)
         return child
 

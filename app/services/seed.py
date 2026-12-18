@@ -74,10 +74,12 @@ def seed_reference_data(db: Session) -> None:
         db.flush()
         _seed_demo_parent_student_link(db, campus)
         _ensure_demo_staff_hr_links(db, campus)
-        # Demo calendar holidays/exams for local UAT (not auto-seeded on every list).
-        from app.services.calendar import ensure_defaults as ensure_calendar_defaults
+        # Template calendar (hol-*/exam-*/evt-*) only for a brand-new campus.
+        # Never re-insert on restart — live DBs keep client deletions (incl. DEMO-EVE cleanup).
+        if created_campus:
+            from app.services.calendar import ensure_defaults as ensure_calendar_defaults
 
-        ensure_calendar_defaults(db, campus.id)
+            ensure_calendar_defaults(db, campus.id)
     if created_campus:
         write_audit(
             db,
@@ -167,7 +169,11 @@ def _seed_demo_users(db: Session, campus: Campus, roles_by_code: dict[str, Role]
 
 
 def _seed_demo_parent_student_link(db: Session, campus: Campus) -> None:
-    """Link parent@qmis.edu + student@qmis.edu to one enrolled child so portals are not empty."""
+    """Relink parent@qmis.edu + student@qmis.edu only if ADM-DEMO-001 already exists.
+
+    Does not create demo students — live/client DBs stay free of fabricated children.
+    Local UAT can insert ADM-DEMO-001 once if a parent portal fixture is needed.
+    """
     parent = db.scalar(select(User).where(User.email == "parent@qmis.edu"))
     student_user = db.scalar(select(User).where(User.email == "student@qmis.edu"))
     if parent is None or student_user is None:
@@ -176,19 +182,6 @@ def _seed_demo_parent_student_link(db: Session, campus: Campus) -> None:
     admission_number = "ADM-DEMO-001"
     row = db.scalar(select(Student).where(Student.admission_number == admission_number))
     if row is None:
-        row = Student(
-            campus_id=campus.id,
-            admission_number=admission_number,
-            full_name="Demo Child Sharma",
-            class_name="Class 10",
-            section="A",
-            roll_number=1,
-            placement_status="placed",
-            parent_user_id=parent.id,
-            student_user_id=student_user.id,
-        )
-        db.add(row)
-        db.flush()
         return
 
     changed = False
@@ -281,86 +274,24 @@ def _seed_user(db: Session, *, campus: Campus, role: Role, email: str, password:
 
 
 def _ensure_demo_staff_hr_links(db: Session, campus: Campus) -> None:
-    """Link demo login Users to HrEmployee so /hr/attendance/mine can resolve identity.
+    """Relink demo login Users to an *existing* HrEmployee row only.
 
-    Creates or updates the staff profile only — does not invent attendance punches.
-    Idempotent: safe on every startup when seed_demo_accounts is on.
+    Does not create EMP-DIR-001 / EMP-COO-001 / EMP-PRI-001 / EMP-TCH-001 (or any
+    fabricated staff profile). Client/live DBs stay free of re-seeded demo HR rows.
     """
-    profiles = (
-        {
-            "email": settings.director_seed_email.lower(),
-            "employee_code": "EMP-DIR-001",
-            "first_name": "Campus",
-            "last_name": "Director",
-            "department": "Academics",
-            "designation": "Director",
-            "role_title": "Director",
-        },
-        {
-            "email": settings.coordinator_seed_email.lower(),
-            "employee_code": "EMP-COO-001",
-            "first_name": "Campus",
-            "last_name": "Coordinator",
-            "department": "Academics",
-            "designation": "Coordinator",
-            "role_title": "Coordinator",
-        },
-        {
-            "email": settings.principal_seed_email.lower(),
-            "employee_code": "EMP-PRI-001",
-            "first_name": "Campus",
-            "last_name": "Principal",
-            "department": "Academics",
-            "designation": "Principal",
-            "role_title": "Principal",
-        },
-        {
-            "email": settings.teacher_seed_email.lower(),
-            "employee_code": "EMP-TCH-001",
-            "first_name": "Priya",
-            "last_name": "Menon",
-            "department": "Department of Mathematics",
-            "designation": "Senior PGT Mathematics",
-            "role_title": "Teacher",
-        },
+    emails = (
+        settings.director_seed_email.lower(),
+        settings.coordinator_seed_email.lower(),
+        settings.principal_seed_email.lower(),
+        settings.teacher_seed_email.lower(),
     )
-    for profile in profiles:
-        user = db.scalar(select(User).where(User.email == profile["email"]))
+    for email in emails:
+        user = db.scalar(select(User).where(User.email == email))
         if user is None:
             continue
-        row = db.scalar(select(HrEmployee).where(HrEmployee.email == profile["email"]))
+        row = db.scalar(select(HrEmployee).where(HrEmployee.email == email))
         if row is None:
-            by_code = db.scalar(
-                select(HrEmployee).where(HrEmployee.employee_code == profile["employee_code"])
-            )
-            if by_code is not None and by_code.email.lower() != profile["email"]:
-                # Stable demo code already used by another person — allocate a unique code.
-                prefix = profile["employee_code"].rsplit("-", 1)[0]
-                profile = {**profile, "employee_code": f"{prefix}-{str(user.id).replace('-', '')[:8].upper()}"}
-            row = HrEmployee(
-                campus_id=campus.id,
-                employee_code=profile["employee_code"],
-                first_name=profile["first_name"],
-                last_name=profile["last_name"],
-                email=profile["email"],
-                department=profile["department"],
-                designation=profile["designation"],
-                role_title=profile["role_title"],
-                status="Active",
-                employment_type="Full-time",
-                user_id=user.id,
-            )
-            db.add(row)
-        else:
+            continue
+        if row.user_id != user.id:
             row.user_id = user.id
-            if not row.role_title:
-                row.role_title = profile["role_title"]
-            if not row.department:
-                row.department = profile["department"]
-            if not row.designation:
-                row.designation = profile["designation"]
-            if not (row.first_name or "").strip():
-                row.first_name = profile["first_name"]
-            if not (row.last_name or "").strip():
-                row.last_name = profile["last_name"]
     db.flush()

@@ -99,8 +99,53 @@ def test_director_cannot_overwrite_campus_attendance(client):
     assert denied.status_code == 403
 
 
-def test_seed_director_login_is_linked_to_hreemployee(client):
-    """Demo seed links director@qmis.edu to EMP-DIR-001 (profile only — no invented punches)."""
+def test_seed_does_not_fabricate_director_hr_profile(client):
+    """Startup seed must not recreate EMP-DIR-001 / demo staff HR rows for client DBs."""
+    director = _login(client, settings.director_seed_email, settings.director_seed_password)
+    portal = client.get("/api/v1/hr/portal/employees", headers=director)
+    assert portal.status_code == 200
+    match = next(
+        (
+            row
+            for row in portal.json()
+            if str(row.get("email") or "").lower() == settings.director_seed_email.lower()
+            or str(row.get("id") or "") == "EMP-DIR-001"
+        ),
+        None,
+    )
+    assert match is None
+    mine = client.get("/api/v1/hr/attendance/mine", headers=director)
+    assert mine.status_code == 200
+    assert mine.json() == []
+
+
+def test_director_hr_profile_scopes_attendance_mine_when_present(client):
+    """If an HR profile exists for the director login, /attendance/mine scopes to that employee."""
+    from sqlalchemy import select
+
+    from app.core.database import SessionLocal
+    from app.models import HrEmployee, User
+
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.email == settings.director_seed_email.lower()))
+        assert user is not None
+        db.add(
+            HrEmployee(
+                campus_id=user.campus_id,
+                employee_code="EMP-DIR-001",
+                first_name="Campus",
+                last_name="Director",
+                email=settings.director_seed_email.lower(),
+                department="Academics",
+                designation="Director",
+                role_title="Director",
+                status="Active",
+                employment_type="Full-time",
+                user_id=user.id,
+            )
+        )
+        db.commit()
+
     director = _login(client, settings.director_seed_email, settings.director_seed_password)
     portal = client.get("/api/v1/hr/portal/employees", headers=director)
     assert portal.status_code == 200
@@ -119,5 +164,4 @@ def test_seed_director_login_is_linked_to_hreemployee(client):
     assert mine.status_code == 200
     rows = mine.json()
     assert isinstance(rows, list)
-    # Linked but no fabricated punches unless HR recorded attendance for EMP-DIR-001.
     assert all(row.get("employeeId") == "EMP-DIR-001" for row in rows)
