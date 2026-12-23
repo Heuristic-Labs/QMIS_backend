@@ -8,7 +8,9 @@ Usage (from backend/):
     python -m scripts.load_transport_gps_fleet --apply         # write to the DATABASE_URL database
     python -m scripts.load_transport_gps_fleet --apply --i-understand-live   # needed for a non-local database
 
-Route 11 is intentionally skipped until the vendor confirms its IMEI.
+Route 11 uses the client-provided plate and IMEI. If the vendor still cannot
+see that IMEI, the ERP mapping stays in place and tracking reports
+vendor_unavailable. Another bus is never substituted.
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ FLEET: dict[int, tuple[str, str]] = {
     8: ("TN58AR4456", "355710090482493"),
     9: ("TN58AE4730", "355710090482956"),
     10: ("TN58AE4642", "355710090504122"),
-    # 11: skipped - IMEI 355710090438966 is not in any ProTrack365 account yet.
+    11: ("TN58BL4028", "355710090438966"),
     12: ("TN58AL8510", "355710090498671"),
     13: ("TN58AD3578", "355710090487369"),
 }

@@ -1294,6 +1294,26 @@ def _gps_imei(row: dict | None) -> str:
     return str(row.get("gpsImei") or row.get("imei") or "").strip()
 
 
+def strip_parent_gps_identifiers(payload: dict) -> dict:
+    """Parents and students track by assignment, never by a reusable device IMEI."""
+
+    def _clean(row: object) -> object:
+        if not isinstance(row, dict):
+            return row
+        cleaned = dict(row)
+        cleaned.pop("imei", None)
+        cleaned.pop("gpsImei", None)
+        return cleaned
+
+    return {
+        **payload,
+        "assignments": [_clean(row) for row in list(payload.get("assignments") or [])],
+        "routes": [_clean(row) for row in list(payload.get("routes") or [])],
+        "vehicles": [_clean(row) for row in list(payload.get("vehicles") or [])],
+        "activeDuties": [_clean(row) for row in list(payload.get("activeDuties") or [])],
+    }
+
+
 def _with_gps_imei(row: dict, vehicles_by_id: dict[str, dict], vehicles_by_plate: dict[str, dict]) -> dict:
     """Attach gpsImei/imei from the row, linked vehicle id, or plate match."""
     imei = _gps_imei(row)
@@ -1352,6 +1372,20 @@ def my_transport(db: Session, actor: User) -> dict:
     }
     routes = [_with_gps_imei(row, vehicles_by_id, vehicles_by_plate) for row in routes]
     assignments = [_with_gps_imei(row, vehicles_by_id, vehicles_by_plate) for row in assignments]
+    assigned_vehicle_ids = {
+        str(row.get("vehicleId") or "")
+        for row in assignments + routes
+        if row.get("vehicleId")
+    }
+    assigned_plates = {
+        _plate_key(row.get("vehicleNumber"))
+        for row in assignments + routes
+        if _plate_key(row.get("vehicleNumber"))
+    }
+    vehicles = [
+        row for row in vehicles
+        if str(row.get("id") or "") in assigned_vehicle_ids or _plate_key(row.get("vehicleNumber")) in assigned_plates
+    ]
     # Prefer route IMEI onto the assignment when the enrollment row has none.
     routes_by_id = {str(row.get("id") or ""): row for row in routes}
     routes_by_name = {

@@ -21,7 +21,7 @@ def my_transport_route(
     user: User = Depends(get_current_user),
 ) -> dict:
     """Parent/student view of their own route assignment. Not the campus fleet."""
-    return svc.my_transport(db, user)
+    return svc.strip_parent_gps_identifiers(svc.my_transport(db, user))
 
 
 @router.get("/my-hostel")

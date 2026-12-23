@@ -9,6 +9,7 @@ from app.core.database import get_db
 from app.deps import get_current_user, role_code_for
 from app.models import User
 from app.services import protrack as svc
+from app.services import protrack_access as access
 from app.services.errors import fail
 
 router = APIRouter(prefix="/api/v1/protrack", tags=["protrack"])
@@ -38,6 +39,7 @@ _ADMIN_PANELS = {
     "prm",
 }
 _PARENT_PANELS = {"parent", "student"}
+_FLEET_DEVICE_ROLES = access.FLEET_ROLES
 
 
 def _ensure_allowed(db: Session, user: User) -> str:
@@ -65,8 +67,8 @@ def status_route(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict:
-    _ensure_allowed(db, user)
-    return svc.status_summary()
+    code = _ensure_allowed(db, user)
+    return svc.public_status(include_accounts=code in _FLEET_DEVICE_ROLES)
 
 
 @router.get("/devices")
@@ -76,6 +78,8 @@ def devices_route(
     user: User = Depends(get_current_user),
 ) -> list[dict]:
     code = _ensure_allowed(db, user)
+    if code not in _FLEET_DEVICE_ROLES:
+        fail(403, "forbidden", "Device discovery is limited to transport staff.")
     return svc.list_devices(_panel_for(code, panel))
 
 
@@ -88,4 +92,47 @@ def track_route(
 ) -> list[dict]:
     code = _ensure_allowed(db, user)
     parts = [part.strip() for part in imeis.split(",") if part.strip()]
-    return svc.track_imeis(parts, _panel_for(code, panel))
+    allowed = access.filter_requested_imeis(db, user, parts)
+    rows = svc.track_imeis(allowed, _panel_for(code, panel))
+    normalized = [row for row in (svc.normalize_track_row(item) for item in rows) if row]
+    if rows and not normalized:
+        fail(502, "invalid_vendor_response", "The GPS vendor returned positions that could not be used.")
+    return normalized
+
+
+@router.get("/fleet")
+def fleet_route(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict:
+    _ensure_allowed(db, user)
+    return access.fleet_snapshot(db, user)
+
+
+@router.get("/vehicles/{vehicle_id}")
+def vehicle_route(
+    vehicle_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict:
+    _ensure_allowed(db, user)
+    return access.vehicle_snapshot(db, user, vehicle_id)
+
+
+@router.get("/my-bus")
+def my_bus_route(
+    studentId: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict:
+    _ensure_allowed(db, user)
+    return access.my_bus_snapshot(db, user, studentId)
+
+
+@router.get("/driver")
+def driver_route(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict:
+    _ensure_allowed(db, user)
+    return access.driver_snapshot(db, user)
