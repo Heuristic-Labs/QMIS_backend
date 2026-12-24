@@ -558,6 +558,109 @@ def list_roles(db: Session, actor: User) -> list[dict]:
     ]
 
 
+_PERMISSION_EDITORS = {"admin", "superadmin", "managing_director"}
+_ELEVATED_ROLES = {"superadmin", "managing_director"}
+_LOCKOUT_CODES = {"rbac.read", "rbac.write", "users.write"}
+
+
+def update_role_permissions(db: Session, actor: User, role_code: str, granted: list[str]) -> dict:
+    from app.deps import permission_codes_for
+
+    actor_role = _actor_role(db, actor)
+    if actor_role not in _PERMISSION_EDITORS:
+        fail(403, "forbidden", "Only an administrator can change role permissions.")
+    if "rbac.write" not in set(permission_codes_for(db, actor)):
+        fail(403, "forbidden", "You do not have permission for this action.")
+    role = db.scalar(select(Role).where(Role.code == role_code))
+    if role is None:
+        fail(404, "role_not_found", "Role not found.")
+    if role.code in _ELEVATED_ROLES and actor_role not in _ELEVATED_ROLES:
+        fail(403, "forbidden", "Campus administrators cannot change Super Admin or Managing Director grants.")
+    if not isinstance(granted, list):
+        fail(422, "validation_error", "granted must be a list of permission codes.")
+    catalog = {code for code, _description in PERMISSIONS}
+    wanted = []
+    seen: set[str] = set()
+    for raw in granted:
+        code = str(raw or "").strip()
+        if not code:
+            continue
+        if code not in catalog:
+            fail(422, "validation_error", f"Unknown permission: {code}")
+        if code not in seen:
+            wanted.append(code)
+            seen.add(code)
+    actor_held = set(permission_codes_for(db, actor))
+    extra = [code for code in wanted if code not in actor_held]
+    if extra:
+        fail(403, "forbidden", "You cannot grant a permission you do not hold.")
+
+    current_rows = list(
+        db.scalars(select(RolePermission).where(RolePermission.role_id == role.id)).all()
+    )
+    perm_by_id = {item.id: item.code for item in db.scalars(select(Permission)).all()}
+    current_codes = {perm_by_id.get(row.permission_id) for row in current_rows}
+    # Keep lockout codes on the actor's own role so the signed-in administrator cannot lock the campus out.
+    if role.id == actor.role_id:
+        for code in _LOCKOUT_CODES:
+            if code in current_codes and code not in seen:
+                fail(409, "lockout", "You cannot remove your own role-management permissions.")
+
+    perms = {item.code: item for item in db.scalars(select(Permission)).all()}
+    for row in current_rows:
+        code = perm_by_id.get(row.permission_id)
+        if code not in seen:
+            db.delete(row)
+    db.flush()
+    held_now = {
+        perm_by_id.get(row.permission_id)
+        for row in db.scalars(select(RolePermission).where(RolePermission.role_id == role.id)).all()
+    }
+    for code in wanted:
+        if code not in held_now:
+            db.add(RolePermission(role_id=role.id, permission_id=perms[code].id))
+    db.flush()
+
+    remaining = _campus_permission_editors(db, actor.campus_id)
+    if remaining < 1:
+        db.rollback()
+        fail(409, "lockout", "At least one active administrator must keep permission-editing access.")
+
+    write_audit(
+        db,
+        action="ROLE_PERMISSIONS_UPDATED",
+        entity_type="role",
+        entity_id=role.code,
+        actor_id=actor.id,
+        campus_id=actor.campus_id,
+        details=",".join(wanted),
+    )
+    db.commit()
+    return role_permissions(db, role.code)
+
+
+def _campus_permission_editors(db: Session, campus_id) -> int:
+    write_perm = db.scalar(select(Permission).where(Permission.code == "rbac.write"))
+    if write_perm is None:
+        return 0
+    role_ids = {
+        row.role_id
+        for row in db.scalars(select(RolePermission).where(RolePermission.permission_id == write_perm.id)).all()
+    }
+    if not role_ids:
+        return 0
+    return int(
+        db.scalar(
+            select(func.count(User.id)).where(
+                User.campus_id == campus_id,
+                User.is_active.is_(True),
+                User.role_id.in_(role_ids),
+            )
+        )
+        or 0
+    )
+
+
 def role_permissions(db: Session, role_code: str) -> dict:
     role = db.scalar(select(Role).where(Role.code == role_code))
     if role is None:
@@ -588,5 +691,6 @@ __all__ = [
     "list_users",
     "reset_password",
     "role_permissions",
+    "update_role_permissions",
     "update_user",
 ]

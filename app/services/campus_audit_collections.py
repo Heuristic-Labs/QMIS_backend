@@ -73,7 +73,7 @@ _READ_ALL_AUDIT = _OVERSIGHT | _PROCESS | _QUALITY
 # Auditor personas that work inside exactly one stream.
 _STREAM_OF_ROLE = {"processauditor": "PROCESS", "qualityauditor": "QUALITY"}
 # Shared JD collections whose rows carry a stream and are owned by one auditor stream.
-_STREAM_SCOPED_SHARED = {"audit-components"}
+_STREAM_SCOPED_SHARED = {"audit-components", "audit-shared-deviations"}
 
 # Department heads that can be named as the recipient of an audit observation.
 # Keep in sync with src/Common/auditDomain/auditRecipients.js.
@@ -110,7 +110,7 @@ def _writers_for(collection: str) -> set[str]:
         return _QUALITY | _JD_AUDIT
     # Shared component master is maintained by JD Audit and both auditor streams
     # (PA/QA Create Observation Component dropdown + Components & Rubrics pages).
-    if collection == "audit-components":
+    if collection in {"audit-components", "audit-shared-deviations"}:
         return _JD_AUDIT | _PROCESS | _QUALITY
     if collection.startswith("audit-"):
         return _JD_AUDIT

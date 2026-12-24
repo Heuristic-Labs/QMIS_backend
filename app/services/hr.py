@@ -594,14 +594,23 @@ def _to_portal(row: HrEmployee) -> dict:
 
 def _apply_portal(row: HrEmployee, item: dict, *, existing: bool = False) -> None:
     if existing:
-        if item.get("department") is not None:
-            row.department = str(item.get("department") or "")
-        if item.get("role") is not None:
-            row.role_title = str(item.get("role") or "")
-        if item.get("reportingManager") is not None:
-            row.reporting_manager = str(item.get("reportingManager") or "")
-        if item.get("status"):
-            row.status = str(item["status"])
+        # Keep employee id, email and linked login. Persist the other authorized profile fields.
+        if item.get("name"):
+            parts = str(item.get("name") or "").strip().split(" ", 1)
+            row.first_name = parts[0] or row.first_name or "Staff"
+            row.last_name = parts[1] if len(parts) > 1 else "-"
+        for key, attr in _PORTAL_FIELDS.items():
+            if key not in item or item[key] is None:
+                continue
+            if key == "status" and not item.get("status"):
+                continue
+            # Salary stays on payroll revisions; portal profile edits do not rewrite money fields.
+            if attr in _MONEY:
+                continue
+            setattr(row, attr, str(item[key]))
+        extra = dict(row.extra or {})
+        extra.update({key: value for key, value in item.items() if key not in _SKIP_EXTRA})
+        row.extra = extra
         return
     if item.get("first_name"):
         row.first_name = str(item["first_name"]).strip() or "Staff"

@@ -114,6 +114,7 @@ PERMISSIONS: list[tuple[str, str]] = [
     ("users.read", "View staff logins created by administrators"),
     ("users.write", "Create staff logins, change their status, and reset their passwords"),
     ("rbac.read", "View roles and the permissions each role holds"),
+    ("rbac.write", "Change which permissions a role holds"),
     ("documents.students.read", "View and download student documents"),
     ("documents.students.write", "Upload, replace and remove student documents"),
     ("documents.employees.read", "View and download employee documents"),

@@ -382,10 +382,10 @@ def test_actions_are_audited_without_passwords(client):
     assert all(row.actor_id is not None for row in rows)
 
 
-# --- roles (read-only) ----------------------------------------------------------------
+# --- roles ----------------------------------------------------------------
 
 
-def test_roles_list_and_permissions_are_read_only(client):
+def test_roles_list_and_permissions_are_readable(client):
     headers = _admin(client)
     roles = client.get("/api/v1/admin/roles", headers=headers)
     assert roles.status_code == 200
@@ -396,8 +396,53 @@ def test_roles_list_and_permissions_are_read_only(client):
     granted = {p["code"] for p in perms["permissions"] if p["granted"]}
     assert "lessonplans.write" in granted and "users.write" not in granted
     assert client.get("/api/v1/admin/roles/nope/permissions", headers=headers).status_code == 404
-    # no write verb exists for role permissions
-    assert client.patch("/api/v1/admin/roles/teacher/permissions", json={"x": 1}, headers=headers).status_code == 405
+
+
+def test_admin_can_edit_role_permissions_without_lockout(client):
+    headers = _admin(client)
+    teacher = _login(client, *TEACHER)
+    original = client.get("/api/v1/admin/roles/teacher/permissions", headers=headers).json()
+    granted = [p["code"] for p in original["permissions"] if p["granted"]]
+    assert client.patch(
+        "/api/v1/admin/roles/teacher/permissions",
+        headers=teacher,
+        json={"granted": granted},
+    ).status_code == 403
+
+    reduced = [code for code in granted if code != "lessonplans.write"]
+    updated = client.patch(
+        "/api/v1/admin/roles/teacher/permissions",
+        headers=headers,
+        json={"granted": reduced},
+    )
+    assert updated.status_code == 200, updated.text
+    after = {p["code"] for p in updated.json()["permissions"] if p["granted"]}
+    assert "lessonplans.write" not in after
+
+    restored = client.patch(
+        "/api/v1/admin/roles/teacher/permissions",
+        headers=headers,
+        json={"granted": granted},
+    )
+    assert restored.status_code == 200, restored.text
+    restored_codes = {p["code"] for p in restored.json()["permissions"] if p["granted"]}
+    assert "lessonplans.write" in restored_codes
+
+    unknown = client.patch(
+        "/api/v1/admin/roles/teacher/permissions",
+        headers=headers,
+        json={"granted": granted + ["not.a.real.permission"]},
+    )
+    assert unknown.status_code == 422
+
+    admin_perms = client.get("/api/v1/admin/roles/admin/permissions", headers=headers).json()
+    admin_granted = [p["code"] for p in admin_perms["permissions"] if p["granted"]]
+    lockout = client.patch(
+        "/api/v1/admin/roles/admin/permissions",
+        headers=headers,
+        json={"granted": [code for code in admin_granted if code != "rbac.write"]},
+    )
+    assert lockout.status_code == 409
 
 
 def test_creatable_roles_for_admin(client):

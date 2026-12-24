@@ -88,6 +88,8 @@ COLLECTIONS: dict[str, str] = {
     "maint-inventory": "MINV",
     "maint-inventory-requirements": "MIR",
     "maint-procurement": "MPC",
+    "maint-building-register": "MBR",
+    "maint-inspections": "MIP",
     # Shared stores
     "shared-inventory": "INV",
     "shared-inventory-movements": "IMV",
@@ -125,6 +127,7 @@ COLLECTIONS: dict[str, str] = {
     "cctv-gps-halts": "CGH",
     "cctv-bus-last-drops": "CBL",
     "cctv-bus-cameras": "CBC",
+    "cctv-retention-logs": "CRL",
     "pro-gov-cases": "PGC",
     "pro-correspondence": "PCR",
     "pro-affiliations": "PAF",
@@ -1501,4 +1504,59 @@ def my_hostel(db: Session, actor: User) -> dict:
         if _hostel_row_keys(row) & allowed_ids
     ]
     return {"assignments": assignments, "payments": payments}
+
+
+_TRANSPORT_BUDGET_ROLES = {
+    "transportmanager",
+    "accounthead",
+    "financemanager",
+    "accountassistant",
+    "finance_assistant",
+    "admin",
+    "superadmin",
+    "managing_director",
+    "principal",
+    "director",
+}
+
+
+def transport_budget_overview(db: Session, actor: User) -> dict:
+    """Transport budget figures taken from the finance snapshot and transport ops ledgers. No invented totals."""
+    if _code(db, actor) not in _TRANSPORT_BUDGET_ROLES:
+        fail(403, "forbidden", "You are not allowed to view the transport budget overview.")
+    from app.models import FinanceRecord
+
+    snapshot = db.scalar(
+        select(FinanceRecord).where(
+            FinanceRecord.campus_id == actor.campus_id,
+            FinanceRecord.collection == "snapshot",
+            FinanceRecord.public_id == "current",
+        )
+    )
+    budget_rows = []
+    if snapshot is not None:
+        raw = dict(snapshot.body or {})
+        for row in raw.get("annualBudget") or []:
+            department = str(row.get("department") or row.get("name") or "")
+            if "transport" in department.lower():
+                budget_rows.append(row)
+    current = sum(float(row.get("budget") or 0) for row in budget_rows)
+    previous_requests = _rows(db, actor, "transport-budget-requests") if _can_read(db, actor, "transport-budget-requests") else []
+    previous = sum(float(row.get("amount") or 0) for row in previous_requests)
+    expenses = _rows(db, actor, "transport-expenses") if _can_read(db, actor, "transport-expenses") else []
+    actual = 0.0
+    for row in expenses:
+        text = str(row.get("amount") or "0")
+        digits = "".join(ch for ch in text if ch.isdigit() or ch == ".")
+        actual += float(digits or 0)
+    return {
+        "previousRequests": previous_requests,
+        "previous": previous,
+        "current": current,
+        "actual": actual,
+        "balance": current - actual,
+        "hasPrevious": bool(previous_requests),
+        "budgetRows": budget_rows,
+        "source": "finance-ledger",
+    }
 

@@ -21,6 +21,7 @@ from app.services.files import _public, store_upload
 TASK_ATTACHMENT = "task-attachment"
 TICKET_ATTACHMENT = "it-ticket-attachment"
 HOME_FUN_ATTACHMENT = "home-fun-attachment"
+HOME_FUN_SUBMISSION = "home-fun-submission"
 STUDY_MATERIAL_ATTACHMENT = "study-material-attachment"
 SAMPLE_QUESTION_ATTACHMENT = "sample-question-attachment"
 LESSON_PLAN_ATTACHMENT = "lesson-plan-attachment"
@@ -38,6 +39,7 @@ LINKED_TYPES = frozenset(
         TICKET_ATTACHMENT,
         LESSON_PLAN_ATTACHMENT,
         *ACADEMICS_ATTACHMENT_COLLECTIONS,
+        HOME_FUN_SUBMISSION,
     }
 )
 MAX_PER_RECORD = 10
@@ -167,6 +169,10 @@ def _access(db: Session, actor: User, resource_type: str, resource_id: str | Non
         return _ticket_access(db, actor, resource_id or "")
     if resource_type in ACADEMICS_ATTACHMENT_COLLECTIONS:
         return _academics_access(db, actor, resource_type, resource_id or "")
+    if resource_type == HOME_FUN_SUBMISSION:
+        from app.services.student_portal_records import submission_access
+
+        return submission_access(db, actor, resource_id or "")
     if resource_type == LESSON_PLAN_ATTACHMENT:
         return _lesson_plan_access(db, actor, resource_id or "")
     fail(400, "validation_error", "Unknown attachment type.")

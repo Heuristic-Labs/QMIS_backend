@@ -33,6 +33,15 @@ def my_hostel_route(
     return svc.my_hostel(db, user)
 
 
+@router.get("/transport-budget-overview")
+def transport_budget_overview_route(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict:
+    """Transport budget totals from the finance ledger and transport ops records."""
+    return svc.transport_budget_overview(db, user)
+
+
 @router.post("/it-support-tickets/raise", status_code=201)
 def raise_ticket_route(
     body: dict[str, Any] = Body(...),

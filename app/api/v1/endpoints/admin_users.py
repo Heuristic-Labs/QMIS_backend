@@ -164,3 +164,17 @@ def role_permissions_route(
     role_code: str, db: Session = Depends(get_db), user: User = Depends(require_permission("rbac.read"))
 ) -> dict:
     return svc.role_permissions(db, role_code)
+
+
+class RolePermissionsIn(BaseModel):
+    granted: list[str] = Field(default_factory=list)
+
+
+@router.patch("/roles/{role_code}/permissions")
+def update_role_permissions_route(
+    role_code: str,
+    body: RolePermissionsIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("rbac.write")),
+) -> dict:
+    return svc.update_role_permissions(db, user, role_code, body.granted)

@@ -48,19 +48,27 @@ def seed_reference_data(db: Session) -> None:
     perms_by_code: dict[str, Permission] = {
         item.code: item for item in db.scalars(select(Permission)).all()
     }
+    new_perm_codes: set[str] = set()
     for code, description in PERMISSIONS:
         if code not in perms_by_code:
             item = Permission(code=code, description=description)
             db.add(item)
             perms_by_code[code] = item
+            new_perm_codes.add(code)
     db.flush()
 
     existing_links = {
         (row.role_id, row.permission_id) for row in db.scalars(select(RolePermission)).all()
     }
+    roles_with_grants = {role_id for role_id, _perm_id in existing_links}
     for role_code, codes in ROLE_PERMISSIONS.items():
         role = roles_by_code[role_code]
+        # A brand-new role receives the catalog defaults. An existing role keeps administrator edits;
+        # only a permission code introduced in this release is granted from the catalog.
+        seed_all = role.id not in roles_with_grants
         for perm_code in codes:
+            if not seed_all and perm_code not in new_perm_codes:
+                continue
             perm = perms_by_code[perm_code]
             key = (role.id, perm.id)
             if key not in existing_links:

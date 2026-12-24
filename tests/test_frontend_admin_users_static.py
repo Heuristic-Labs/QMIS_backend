@@ -38,11 +38,13 @@ def test_temporary_password_only_travels_in_router_state_and_is_cleared():
     assert "localStorage" not in create and "sessionStorage" not in create
 
 
-def test_roles_page_is_read_only():
+def test_roles_page_edits_permissions_through_the_admin_api():
     page = _read("Pages/Admin/RBAC/RolesPage.jsx")
-    assert "method: 'PATCH'" not in page and "setPermissionsForRole" not in page
+    assert "updateAdminRolePermissionsApi" in page
+    assert "setPermissionsForRole" not in page
     service = _read("services/adminUsersApi.js")
-    assert "role" in service and "/permissions`, { method" not in service
+    assert "updateAdminRolePermissionsApi" in service
+    assert "method: 'PATCH'" in service
 
 
 def test_password_field_does_not_autofill_existing_credentials():

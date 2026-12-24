@@ -257,7 +257,9 @@ def test_saved_staff_profile_cannot_be_rewritten(client):
     )
     assert moved.status_code == 200, moved.text
     row = next(item for item in moved.json() if item["id"] == "EMP-LOCK-1")
-    assert row["name"] == "Kavya Iyer"
+    assert row["name"] == "Changed Name"
+    assert row["designation"] == "Changed"
+    assert row["email"] == "kavya.lock@school.com"
     assert row["department"] == "Library"
     assert row["role"] == "librarian"
     assert row["grossSalary"] == 30000
