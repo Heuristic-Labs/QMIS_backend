@@ -159,3 +159,190 @@ def test_hr_employees_lists_reserved_tld_emails(client):
     assert "EMP-LOCAL-001" in codes
     row = next(item for item in listed.json() if item["employee_code"] == "EMP-LOCAL-001")
     assert row["email"] == "local.demo@demo.qmis.local"
+
+
+def test_hr_employee_deactivate_persists_after_reload(client):
+    token = _login(client)
+    headers = {"Authorization": f"Bearer {token}"}
+    current = client.get("/api/v1/hr/portal/employees", headers=headers)
+    assert current.status_code == 200, current.text
+    rows = [row for row in current.json() if row.get("id") != "EMP-STATUS-001"]
+    rows.append(
+        {
+            "id": "EMP-STATUS-001",
+            "name": "Status Check",
+            "email": "status.check@school.com",
+            "department": "Academic",
+            "designation": "Teacher",
+            "role": "Teacher",
+            "status": "Active",
+        }
+    )
+    created = client.put("/api/v1/hr/portal/employees", headers=headers, json=rows)
+    assert created.status_code == 200, created.text
+    deactivated_rows = [
+        {**row, "status": "Inactive"} if row.get("id") == "EMP-STATUS-001" else row
+        for row in created.json()
+    ]
+    deactivated = client.put("/api/v1/hr/portal/employees", headers=headers, json=deactivated_rows)
+    assert deactivated.status_code == 200, deactivated.text
+    assert next(row for row in deactivated.json() if row["id"] == "EMP-STATUS-001")["status"] == "Inactive"
+    listed = client.get("/api/v1/hr/portal/employees", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert next(row for row in listed.json() if row["id"] == "EMP-STATUS-001")["status"] == "Inactive"
+
+
+def _add_hr_employee(*, code, email, role, user_role=None, password="Temp-Pass-99"):
+    from sqlalchemy import select
+
+    from app.core.database import SessionLocal
+    from app.core.security import hash_password
+    from app.models import HrEmployee, Role, User
+
+    db = SessionLocal()
+    try:
+        hr = db.scalar(select(User).where(User.email == "hr@qmis.edu"))
+        row = HrEmployee(
+            campus_id=hr.campus_id,
+            employee_code=code,
+            first_name="Staff",
+            last_name=code,
+            email=email,
+            department="Admin",
+            designation=role,
+            status="Active",
+            role_title=role,
+        )
+        db.add(row)
+        db.flush()
+        if user_role:
+            role_row = db.scalar(select(Role).where(Role.code == user_role))
+            user = User(
+                campus_id=hr.campus_id,
+                role_id=role_row.id,
+                email=email,
+                password_hash=hash_password(password),
+                is_active=True,
+            )
+            db.add(user)
+            db.flush()
+            row.user_id = user.id
+        db.commit()
+    finally:
+        db.close()
+
+
+def _deactivate(client, headers, employee_id):
+    current = client.get("/api/v1/hr/portal/employees", headers=headers)
+    assert current.status_code == 200, current.text
+    rows = [
+        {**row, "status": "Inactive"} if row.get("id") == employee_id else row
+        for row in current.json()
+    ]
+    return client.put("/api/v1/hr/portal/employees", headers=headers, json=rows)
+
+
+def test_hr_can_deactivate_existing_accounts_staff_without_a_login(client):
+    token = _login(client)
+    headers = {"Authorization": f"Bearer {token}"}
+    _add_hr_employee(code="EMP-ACC-NONE", email="acc.none@school.com", role="accountassistant")
+    saved = _deactivate(client, headers, "EMP-ACC-NONE")
+    assert saved.status_code == 200, saved.text
+    listed = client.get("/api/v1/hr/portal/employees", headers=headers)
+    assert next(row for row in listed.json() if row["id"] == "EMP-ACC-NONE")["status"] == "Inactive"
+    login = client.post("/api/v1/auth/login", json={"email": "acc.none@school.com", "password": "Temp-Pass-99"})
+    assert login.status_code in (400, 401, 403)
+
+
+def test_hr_deactivate_blocks_existing_accounts_login(client):
+    token = _login(client)
+    headers = {"Authorization": f"Bearer {token}"}
+    _add_hr_employee(
+        code="EMP-ACC-USER",
+        email="acc.user@school.com",
+        role="accountassistant",
+        user_role="accountassistant",
+    )
+    before = client.post("/api/v1/auth/login", json={"email": "acc.user@school.com", "password": "Temp-Pass-99"})
+    assert before.status_code == 200, before.text
+    saved = _deactivate(client, headers, "EMP-ACC-USER")
+    assert saved.status_code == 200, saved.text
+    listed = client.get("/api/v1/hr/portal/employees", headers=headers)
+    assert next(row for row in listed.json() if row["id"] == "EMP-ACC-USER")["status"] == "Inactive"
+    after = client.post("/api/v1/auth/login", json={"email": "acc.user@school.com", "password": "Temp-Pass-99"})
+    assert after.status_code in (400, 401, 403)
+
+
+def test_hr_bulk_save_does_not_escalate_a_mismatched_accounts_login(client):
+    token = _login(client)
+    headers = {"Authorization": f"Bearer {token}"}
+    _add_hr_employee(
+        code="EMP-ACC-MISMATCH",
+        email="acc.mismatch@school.com",
+        role="accountassistant",
+        user_role="teacher",
+    )
+    saved = _deactivate(client, headers, "EMP-ACC-MISMATCH")
+    assert saved.status_code == 200, saved.text
+    me = client.post("/api/v1/auth/login", json={"email": "acc.mismatch@school.com", "password": "Temp-Pass-99"})
+    assert me.status_code in (400, 401, 403)
+    from sqlalchemy import select
+
+    from app.core.database import SessionLocal
+    from app.deps import role_code_for
+    from app.models import User
+
+    db = SessionLocal()
+    try:
+        user = db.scalar(select(User).where(User.email == "acc.mismatch@school.com"))
+        assert role_code_for(db, user) == "teacher"
+        assert user.is_active is False
+    finally:
+        db.close()
+
+
+def test_hr_cannot_add_or_promote_accounts_role_from_the_register(client):
+    token = _login(client)
+    headers = {"Authorization": f"Bearer {token}"}
+    current = client.get("/api/v1/hr/portal/employees", headers=headers)
+    assert current.status_code == 200, current.text
+    created = client.put(
+        "/api/v1/hr/portal/employees",
+        headers=headers,
+        json=[
+            *current.json(),
+            {
+                "id": "EMP-ACC-NEW",
+                "name": "New Accounts",
+                "email": "acc.new@school.com",
+                "department": "Admin",
+                "designation": "Accountant",
+                "role": "accountassistant",
+                "status": "Active",
+            },
+        ],
+    )
+    assert created.status_code == 403, created.text
+
+    staff = client.post(
+        "/api/v1/hr/staff",
+        headers=headers,
+        json={
+            "id": "EMP-TCH-PROMOTE",
+            "name": "Promote Check",
+            "email": "promote.check@school.com",
+            "role": "teacher",
+            "department": "Academic",
+            "status": "Active",
+        },
+    )
+    assert staff.status_code == 201, staff.text
+    listed = client.get("/api/v1/hr/portal/employees", headers=headers).json()
+    promoted = [
+        {**row, "role": "accountassistant"} if row.get("id") == "EMP-TCH-PROMOTE" else row
+        for row in listed
+    ]
+    denied = client.put("/api/v1/hr/portal/employees", headers=headers, json=promoted)
+    assert denied.status_code == 403, denied.text
+    again = client.get("/api/v1/hr/portal/employees", headers=headers).json()
+    assert next(row for row in again if row["id"] == "EMP-TCH-PROMOTE")["role"] == "teacher"

@@ -236,8 +236,7 @@ def replace_portal_employees(db: Session, actor: User, items: list[dict]) -> lis
             previous = {"department": row.department or "", "role": row.role_title or ""}
         _apply_portal(row, item, existing=previous is not None)
         db.flush()
-        _provision_user(db, actor, row)
-        _sync_user_role(db, actor, row)
+        _sync_portal_login(db, actor, row, previous)
         _remember_assignment(db, actor, row, previous)
         _sync_login_active(db, row)
     for existing in list_employees(db, actor):
@@ -825,13 +824,52 @@ def _password_notice(email: str, employee_code: str) -> dict:
     return {"status": status, "message": message}
 
 
+def _link_existing_user(db: Session, row: HrEmployee) -> User | None:
+    """Attach a login that already exists for this employee email. Does not create one."""
+    if row.user_id is not None:
+        linked = db.get(User, row.user_id)
+        if linked is not None:
+            return linked
+    existing = db.scalar(select(User).where(User.email == row.email))
+    if existing is None:
+        return None
+    row.user_id = existing.id
+    return existing
+
+
+def _sync_portal_login(db: Session, actor: User, row: HrEmployee, previous: dict | None) -> None:
+    """Keep the linked login in step with a bulk HR save.
+
+    The Employees screen re-posts the whole register, including staff whose role HR cannot
+    assign (Accounts, HR, and similar). Re-saving those existing titles must not fail the
+    status change. HR still cannot mint a blocked login or move someone onto a blocked role.
+    """
+    if previous is None:
+        _provision_user(db, actor, row)
+        _sync_user_role(db, actor, row)
+        return
+
+    linked = _link_existing_user(db, row)
+    role_changed = (previous.get("role") or "") != (row.role_title or "")
+    if role_changed:
+        if linked is None:
+            _provision_user(db, actor, row)
+        _sync_user_role(db, actor, row)
+        return
+
+    if linked is not None:
+        return
+    code = _role_code(row.role_title or "")
+    if code is not None and _portal_role_allowed_for_actor(db, actor, code):
+        _provision_user(db, actor, row)
+
+
 def _provision_user(db: Session, actor: User, row: HrEmployee) -> str | None:
     code = _role_code(row.role_title or "")
     if code is None:
         return None
-    existing = db.scalar(select(User).where(User.email == row.email))
+    existing = _link_existing_user(db, row)
     if existing is not None:
-        row.user_id = existing.id
         return None
     # Creating a *new* login must follow Admin creatable-role rules (ASA-01).
     if not _portal_role_allowed_for_actor(db, actor, code):
