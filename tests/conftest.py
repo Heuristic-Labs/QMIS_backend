@@ -36,6 +36,12 @@ def pytest_collection_finish(session):
     except UnsafeTestDatabaseError as exc:  # pragma: no cover - safety net
         pytest.exit(f"ABORT pytest: {exc}", returncode=2)
 
+    # Many fixtures create and enrol students without fees; the fee rule itself is exercised in
+    # test_admission_fee_required.py with the production value.
+    from app.services import admissions
+
+    admissions.REQUIRE_ADMISSION_FEES = False
+
 # Neutralize developer backend/.env secrets so credential-gate tests stay deterministic.
 _CLEAR_ENV_KEYS = (
     "SMTP_HOST",

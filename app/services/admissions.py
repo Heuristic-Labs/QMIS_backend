@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime, timezone
 from uuid import UUID
 
@@ -544,6 +545,24 @@ def _apply_admission_fields(row: Admission, payload: AdmissionCreate) -> None:
     )
 
 
+# Saving an admission needs a registration fee above zero and a fee group. Only the pytest suite turns this off.
+REQUIRE_ADMISSION_FEES = True
+
+
+def _require_admission_fees(payload: AdmissionCreate) -> None:
+    if not REQUIRE_ADMISSION_FEES:
+        return
+    raw = str(payload.registration_fees or "").strip()
+    if not raw:
+        fail(400, "validation_error", "Registration fee is required.")
+    amount = re.sub(r"[₹,\s]", "", raw)
+    if not re.fullmatch(r"([0-9]+(\.[0-9]*)?|\.[0-9]+)", amount) or float(amount) <= 0:
+        fail(400, "validation_error", "Registration fee must be an amount greater than 0.")
+    groups = [part.strip() for part in str(payload.fees_group or "").split(",")]
+    if not any(part and not part.startswith("RegFeeStatus:") for part in groups):
+        fail(400, "validation_error", "Fees group is required.")
+
+
 def create_admission(db: Session, actor: User, payload: AdmissionCreate) -> dict:
     first = (payload.first_name or "").strip()
     mobile = (payload.mobile_number or "").strip()
@@ -554,6 +573,7 @@ def create_admission(db: Session, actor: User, payload: AdmissionCreate) -> dict
         fail(400, "validation_error", "Mobile number is required.")
     if not class_name:
         fail(400, "validation_error", "Class is required.")
+    _require_admission_fees(payload)
     _reject_junior_student_login(class_name, payload.student_account_email, payload.student_account_password)
 
     if payload.enquiry_id:
@@ -619,6 +639,7 @@ def update_admission(db: Session, actor: User, admission_id: UUID, payload: Admi
     class_name = (payload.class_name or row.class_name or "").strip()
     if not first or not mobile or not class_name:
         fail(400, "validation_error", "First name, mobile number, and class are required.")
+    _require_admission_fees(payload)
     _reject_junior_student_login(class_name, payload.student_account_email, payload.student_account_password)
     _apply_admission_fields(row, payload)
     _apply_referral(row, payload)
