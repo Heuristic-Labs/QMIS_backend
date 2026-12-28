@@ -108,6 +108,13 @@ def test_admission_transport_fields_accept_typed_values():
     assert "<datalist" not in code
 
 
+def test_admission_form_keeps_consecutive_field_updates():
+    code = _code("Pages/Admin/FrontOffice/AdminssionList/AddAdmission.jsx")
+    assert "{ ...formRef.current, [key]: value }" in code
+    assert "formRef.current = next" in code
+    assert "{ ...form, [key]: value }" not in code
+
+
 # --- student lists -------------------------------------------------------------------------
 
 
