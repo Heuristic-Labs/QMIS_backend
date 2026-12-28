@@ -14,6 +14,8 @@ from app.schemas.admissions import (
     EnrollAdmissionOut,
     EnquiryCreate,
     EnquiryOut,
+    PortalLoginsIn,
+    PortalLoginsOut,
 )
 from app.schemas.phase0 import EnrollOut, GuardianOut, StudentOut
 from app.services import admissions as svc
@@ -153,6 +155,26 @@ def enroll_admission_route(
     user: User = Depends(require_permission("admissions.write")),
 ):
     return svc.enroll_admission(db, user, admission_id, body or EnrollAdmissionIn())
+
+
+@router.get("/{admission_id}/portal-logins", response_model=PortalLoginsOut)
+def get_portal_logins_route(
+    admission_id: UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("admissions.write")),
+):
+    return svc.get_portal_logins(db, user, admission_id)
+
+
+@router.post("/{admission_id}/portal-logins", response_model=PortalLoginsOut)
+def add_portal_logins_route(
+    admission_id: UUID,
+    body: PortalLoginsIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("admissions.write")),
+):
+    """Add a missing parent or student login to an enrolled admission."""
+    return svc.add_portal_logins(db, user, admission_id, body)
 
 
 @router.post("/{admission_id}/fee-waiver")

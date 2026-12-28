@@ -198,6 +198,21 @@ class EnrollAdmissionIn(BaseModel):
     skip_student_account: bool = True
 
 
+class PortalLoginsIn(BaseModel):
+    parent_account_email: str | None = Field(default=None, max_length=255)
+    parent_account_password: str | None = None
+    student_account_email: str | None = Field(default=None, max_length=255)
+    student_account_password: str | None = None
+
+
+class PortalLoginsOut(BaseModel):
+    parent_email: str | None = None
+    student_email: str | None = None
+    student_login_allowed: bool = False
+    parent_created: bool = False
+    student_created: bool = False
+
+
 class EnrollAdmissionOut(BaseModel):
     admission: AdmissionOut
     student_id: UUID

@@ -10,7 +10,7 @@ from app.core.passwords import password_policy_message
 from app.core.security import hash_password
 from app.deps import role_code_for
 from app.models import Admission, AdmissionEnquiry, AdmissionReferral, FinanceRecord, Guardian, Role, Student, User
-from app.schemas.admissions import AdmissionCreate, EnrollAdmissionIn, EnquiryCreate
+from app.schemas.admissions import AdmissionCreate, EnrollAdmissionIn, EnquiryCreate, PortalLoginsIn
 from app.services.audit import write_audit
 from app.services.errors import fail
 from app.services.finance import RECEIPT_LEDGER_COLLECTION
@@ -1155,6 +1155,94 @@ def enroll_admission(db: Session, actor: User, admission_id: UUID, payload: Enro
         "student_user_id": student_user.id if student_user else None,
         "student_created": student_created,
     }
+
+
+def _enrolled_student(db: Session, actor: User, admission_id: UUID) -> tuple[Admission, Student]:
+    row = _get_admission(db, actor, admission_id)
+    student = db.get(Student, row.enrolled_student_id) if row.enrolled_student_id else None
+    if row.status != "Enrolled" or student is None or student.campus_id != actor.campus_id:
+        fail(409, "not_enrolled", "Portal logins can be added here only after the student is enrolled.")
+    return row, student
+
+
+def _portal_logins_out(db: Session, student: Student) -> dict:
+    parent = db.get(User, student.parent_user_id) if student.parent_user_id else None
+    learner = db.get(User, student.student_user_id) if student.student_user_id else None
+    return {
+        "parent_email": parent.email if parent else None,
+        "student_email": learner.email if learner else None,
+        "student_login_allowed": student_login_allowed(student.class_name),
+    }
+
+
+def get_portal_logins(db: Session, actor: User, admission_id: UUID) -> dict:
+    _, student = _enrolled_student(db, actor, admission_id)
+    return _portal_logins_out(db, student)
+
+
+def _portal_email(value: str | None, label: str) -> str:
+    email = (value or "").strip().lower()
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        fail(400, "validation_error", f"Enter a valid {label} email address.")
+    return email
+
+
+def add_portal_logins(db: Session, actor: User, admission_id: UUID, payload: PortalLoginsIn) -> dict:
+    """Create or link the parent / student login that an enrolled student does not have yet."""
+    row, student = _enrolled_student(db, actor, admission_id)
+    parent_email = _portal_email(payload.parent_account_email, "parent")
+    student_email = _portal_email(payload.student_account_email, "student")
+    parent_password = (payload.parent_account_password or "").strip() or None
+    student_password = (payload.student_account_password or "").strip() or None
+
+    if not parent_email and not student_email:
+        fail(400, "validation_error", "Enter a parent or student login email.")
+    if parent_email and student.parent_user_id:
+        fail(409, "login_exists", "This student already has a parent login.")
+    if student_email and student.student_user_id:
+        fail(409, "login_exists", "This student already has a student login.")
+    if student_email:
+        _reject_junior_student_login(student.class_name, student_email, student_password)
+        if student_email == parent_email:
+            fail(400, "validation_error", "Parent and student logins need different email addresses.")
+        if db.scalar(select(User.id).where(User.email == student_email)) is not None:
+            fail(409, "email_in_use", f"{student_email} is already used by another login. Use a different email.")
+        if not student_password:
+            fail(400, "validation_error", "Student password is required.")
+    if parent_email:
+        existing = db.scalar(select(User).where(User.email == parent_email))
+        if existing is not None and existing.campus_id != actor.campus_id:
+            fail(409, "email_in_use", f"{parent_email} is already used by another login. Use a different email.")
+        if existing is None and not parent_password:
+            fail(400, "validation_error", "Parent password is required.")
+
+    parent_created = student_created = False
+    if parent_email:
+        parent, parent_created = _ensure_parent_user(
+            db, actor, email=parent_email, password=parent_password, skip=False
+        )
+        student.parent_user_id = parent.id
+        row.parent_user_id = parent.id
+        row.parent_account_email = parent_email
+    if student_email:
+        learner, student_created = _ensure_student_user(
+            db, actor, email=student_email, password=student_password, skip=False
+        )
+        student.student_user_id = learner.id
+        row.student_account_email = student_email
+    row.updated_at = _utcnow()
+    write_audit(
+        db,
+        action="PORTAL_LOGIN_ADDED",
+        entity_type="student",
+        entity_id=str(student.id),
+        actor_id=actor.id,
+        campus_id=actor.campus_id,
+        details=f"Admission {row.admission_code}; parent={bool(parent_email)}; student={bool(student_email)}",
+    )
+    db.commit()
+    db.refresh(student)
+    return {**_portal_logins_out(db, student), "parent_created": parent_created, "student_created": student_created}
 
 
 # Backward-compatible Phase-0 helper used only if something still calls enroll(enquiry_id)
