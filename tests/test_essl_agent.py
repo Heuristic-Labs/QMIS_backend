@@ -29,6 +29,14 @@ from tests.conftest import reset_sqlite_memory_schema
 TOKEN = "t" * 40
 STAFF_SN = "BJ2C225060891"
 GATE_SN = "BJ2C193960454"
+UUC_SERIALS = (
+    "UUC2244700037",
+    "UUC2244200021",
+    "UUC2244200005",
+    "UUC2244200023",
+    "UUC2244700050",
+    "UUC2244700062",
+)
 AGENT_PATH = Path(__file__).resolve().parents[2] / "tools" / "essl-sync-agent" / "essl_sync_agent.py"
 
 
@@ -117,6 +125,75 @@ def test_agent_punches_ingest_dedupe_and_reject(client):
     assert len(rows) == 2
     assert {r["direction"] for r in rows} == {"In", "Out"}
     assert all(r["source"] == adms.AGENT_SOURCE for r in rows)
+
+
+def test_approved_uuc_serials_are_allowed_and_unknown_stay_rejected(client):
+    allowed = adms.allowed_serials()
+    assert STAFF_SN in allowed
+    assert GATE_SN in allowed
+    for serial in UUC_SERIALS:
+        assert serial in allowed
+    assert "UUC9999999999" not in allowed
+    assert "UNKNOWN999" not in allowed
+
+    punches = [
+        {"serial": serial, "userId": "9001", "logDate": f"2026-12-29 08:0{idx}:00", "direction": "in"}
+        for idx, serial in enumerate(UUC_SERIALS)
+    ]
+    punches.append({"serial": "UUC9999999999", "userId": "9001", "logDate": "2026-12-29 08:10:00"})
+    res = client.post("/api/v1/essl/agent/punches", json={"agentId": "ettl-uuc", "punches": punches}, headers=_hdr())
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["rawStored"] == 6
+    assert body["rejected"] == 1
+    assert body["rejectedItems"][0]["reason"] == "serial_not_allowed"
+    assert body["rejectedItems"][0]["serial"] == "UUC9999999999"
+
+    stored = {(row["deviceSerial"], row["deviceUserId"]) for row in _raw_rows() if row["date"] == "2026-12-29"}
+    for serial in UUC_SERIALS:
+        assert (serial, "9001") in stored
+    assert ("UUC9999999999", "9001") not in stored
+
+    admin = login_headers(client, "admin@qmis.edu", "admin123")
+    listed = client.get("/api/v1/ops/biometric-attendance", headers=admin)
+    assert listed.status_code == 200, listed.text
+    day_rows = [row for row in listed.json() if row.get("deviceUserId") == "9001" and row.get("date") == "2026-12-29"]
+    assert day_rows
+    assert all(row.get("finalStatus") == "Pending mapping" for row in day_rows)
+    assert all(row.get("mappingStatus") == "pending" for row in day_rows)
+    assert all(not row.get("admissionNumber") and not row.get("employeeId") for row in day_rows)
+
+
+def test_previously_rejected_uuc_punch_stores_on_retry(client, monkeypatch):
+    serial = "UUC2244700037"
+    punch = {"serial": serial, "userId": "9002", "logDate": "2026-12-29 09:15:00", "direction": "in"}
+    known = adms.KNOWN_DEVICES
+    monkeypatch.setattr(adms, "KNOWN_DEVICES", tuple(d for d in known if d["serial"] != serial))
+    first = client.post("/api/v1/essl/agent/punches", json={"agentId": "ettl-retry", "punches": [punch]}, headers=_hdr())
+    assert first.status_code == 200, first.text
+    assert first.json()["rawStored"] == 0
+    assert first.json()["rejected"] == 1
+    assert not any(row["deviceUserId"] == "9002" for row in _raw_rows())
+
+    monkeypatch.setattr(adms, "KNOWN_DEVICES", known)
+    retry = client.post("/api/v1/essl/agent/punches", json={"agentId": "ettl-retry", "punches": [punch]}, headers=_hdr())
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["rawStored"] == 1
+    assert retry.json()["rejected"] == 0
+    again = client.post("/api/v1/essl/agent/punches", json={"agentId": "ettl-retry", "punches": [punch]}, headers=_hdr())
+    assert again.json()["rawStored"] == 0
+    assert again.json()["duplicates"] == 1
+
+
+def test_agent_path_does_not_enable_direct_adms(client):
+    assert settings.essl_adms_enabled is False
+    assert adms.adms_enabled() is False
+    disabled = client.post(
+        f"/iclock/cdata?SN={STAFF_SN}&table=ATTLOG",
+        content="81\t2026-12-29 10:00:00\t0\t1\t0\t0\t0\n",
+    )
+    assert disabled.status_code == 200
+    assert "OK" in disabled.text
 
 
 def test_batch_limit(client):

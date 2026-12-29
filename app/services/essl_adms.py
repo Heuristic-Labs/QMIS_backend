@@ -49,6 +49,13 @@ KNOWN_DEVICES: tuple[dict, ...] = (
     {"name": "SWIMMINGPOOL", "serial": "BJ2C221860959", "location": "Swimming pool", "attendance": True},
     {"name": "SWIM CHILD", "serial": "BJ2C225060901", "location": "Swimming pool", "attendance": True},
     {"name": "Staff", "serial": "BJ2C225060891", "location": "Staff", "attendance": True, "pilot": True},
+    # School-discovered UUC attendance machines (29 Dec 2026). Unknown serials stay rejected.
+    {"name": "UUC-0037", "serial": "UUC2244700037", "location": "Campus", "attendance": True},
+    {"name": "UUC-0021", "serial": "UUC2244200021", "location": "Campus", "attendance": True},
+    {"name": "UUC-0005", "serial": "UUC2244200005", "location": "Campus", "attendance": True},
+    {"name": "UUC-0023", "serial": "UUC2244200023", "location": "Campus", "attendance": True},
+    {"name": "UUC-0050", "serial": "UUC2244700050", "location": "Campus", "attendance": True},
+    {"name": "UUC-0062", "serial": "UUC2244700062", "location": "Campus", "attendance": True},
 )
 
 # Pilot staff User IDs from exported sample punches (ERP codes filled when school returns sheet).
