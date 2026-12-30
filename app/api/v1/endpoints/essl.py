@@ -205,6 +205,27 @@ def essl_punches(
     )
 
 
+@router.get("/day-status")
+def essl_day_status(
+    q: str = "",
+    mappingStatus: str = "",
+    date: str = "",
+    page: int = Query(default=1),
+    pageSize: int = Query(default=25),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_any("hr.read")),
+) -> dict:
+    _ = user
+    return adms.list_day_status(
+        db,
+        q=q,
+        mapping_status=mappingStatus,
+        date=date,
+        page=page,
+        page_size=pageSize,
+    )
+
+
 @router.get("/dashboard-summary")
 def essl_dashboard_summary(
     audience: str = "admin",

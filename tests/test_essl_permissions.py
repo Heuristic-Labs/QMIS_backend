@@ -16,7 +16,7 @@ from app.main import app
 from auth_test_helpers import login_headers
 from tests.conftest import reset_sqlite_memory_schema
 
-READ_ENDPOINTS = ["/status", "/devices", "/mappings", "/mappings/report", "/mappings/unmapped", "/punches", "/mapping-candidates", "/directory"]
+READ_ENDPOINTS = ["/status", "/devices", "/mappings", "/mappings/report", "/mappings/unmapped", "/punches", "/day-status", "/mapping-candidates", "/directory"]
 
 
 @pytest.fixture(scope="module")

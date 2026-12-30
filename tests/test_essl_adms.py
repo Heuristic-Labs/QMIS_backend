@@ -47,6 +47,13 @@ def test_parse_attlog_line():
     assert row["date"] == "2024-07-01"
 
 
+def test_parse_attlog_empty_direction_is_not_out():
+    row = adms.parse_attlog_line("3\t2024-07-01 08:39:46\t\t1\t0\t0")
+    assert row["statusCode"] == ""
+    assert row["direction"] == ""
+    assert row["verifyType"] == "1"
+
+
 def test_iclock_options_and_attlog_ingest(client):
     opt = client.get(f"/iclock/cdata?SN={SN}&options=all")
     assert opt.status_code == 200

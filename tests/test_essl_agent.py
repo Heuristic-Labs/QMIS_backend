@@ -319,6 +319,93 @@ def test_agent_refuses_non_select(tmp_path):
         db._rows("DELETE FROM Devices")
 
 
+def test_empty_agent_direction_is_not_stored_as_out(client):
+    punch = {"serial": STAFF_SN, "userId": "701", "logDate": "2026-12-30 08:11:00", "direction": ""}
+    res = client.post("/api/v1/essl/agent/punches", json={"agentId": "ettl-test", "punches": [punch]}, headers=_hdr())
+    assert res.status_code == 200, res.text
+    assert res.json()["rawStored"] == 1
+    rows = [r for r in _raw_rows() if r["deviceUserId"] == "701"]
+    assert len(rows) == 1
+    assert rows[0]["direction"] == ""
+    assert rows[0]["punchedAt"].startswith("2026-12-30 08:11")
+    headers = login_headers(client, "hr@qmis.edu", "hr12345")
+    listed = client.get("/api/v1/essl/punches?q=701", headers=headers).json()
+    assert listed["items"][0]["direction"] == ""
+
+
+def test_unknown_direction_single_and_later_punches_keep_history(client):
+    punches = [
+        {"serial": STAFF_SN, "userId": "702", "logDate": "2026-12-30 08:05:00"},
+        {"serial": STAFF_SN, "userId": "702", "logDate": "2026-12-30 08:05:00"},
+        {"serial": STAFF_SN, "userId": "702", "logDate": "2026-12-30 16:40:00"},
+        {"serial": STAFF_SN, "userId": "703", "logDate": "2026-12-30 08:20:00"},
+    ]
+    first = client.post("/api/v1/essl/agent/punches", json={"agentId": "ettl-test", "punches": punches}, headers=_hdr())
+    assert first.status_code == 200, first.text
+    assert first.json()["rawStored"] == 3
+    assert first.json()["duplicates"] == 1
+    again = client.post("/api/v1/essl/agent/punches", json={"agentId": "ettl-test", "punches": punches[:3]}, headers=_hdr())
+    assert again.json()["rawStored"] == 0
+    assert again.json()["duplicates"] == 3
+
+    headers = login_headers(client, "hr@qmis.edu", "hr12345")
+    days = client.get("/api/v1/essl/day-status?date=2026-12-30&q=702", headers=headers).json()
+    row = next(item for item in days["items"] if item["deviceUserId"] == "702")
+    assert row["punchCount"] == 2
+    assert row["firstPunchAt"].startswith("2026-12-30 08:05")
+    assert row["lastPunchAt"].startswith("2026-12-30 16:40")
+    assert [p["direction"] for p in row["punches"]] == ["", ""]
+    assert row["biometricStatus"] == "Present"
+
+    single = client.get("/api/v1/essl/day-status?date=2026-12-30&q=703", headers=headers).json()
+    one = next(item for item in single["items"] if item["deviceUserId"] == "703")
+    assert one["punchCount"] == 1
+    assert one["firstPunchAt"] == one["lastPunchAt"]
+    assert one["biometricStatus"] == "Half Day"
+    assert one["mappingStatus"] == "pending"
+
+
+def test_historical_false_out_is_shown_as_unknown_without_rewriting_raw(client):
+    punch = {"serial": STAFF_SN, "userId": "704", "logDate": "2026-12-29 09:01:02", "direction": ""}
+    stored = client.post("/api/v1/essl/agent/punches", json={"agentId": "ettl-test", "punches": [punch]}, headers=_hdr())
+    assert stored.status_code == 200, stored.text
+    with SessionLocal() as db:
+        campus_id = adms.resolve_campus_id(db)
+        rec = db.scalar(
+            select(OpsRecord).where(
+                OpsRecord.campus_id == campus_id,
+                OpsRecord.collection == adms.RAW_COLLECTION,
+                OpsRecord.public_id == f"RAW-{STAFF_SN}-704-20261229090102",
+            )
+        )
+        body = dict(rec.body)
+        body["direction"] = "Out"
+        body["statusCode"] = "1"
+        rec.body = body
+        db.commit()
+        punched_at = body["punchedAt"]
+        raw_line = body["rawLine"]
+
+    headers = login_headers(client, "hr@qmis.edu", "hr12345")
+    listed = client.get("/api/v1/essl/punches?q=704", headers=headers).json()
+    assert listed["items"][0]["direction"] == ""
+    days = client.get("/api/v1/essl/day-status?q=704", headers=headers).json()
+    assert days["items"][0]["punches"][0]["direction"] == ""
+
+    with SessionLocal() as db:
+        campus_id = adms.resolve_campus_id(db)
+        rec = db.scalar(
+            select(OpsRecord).where(
+                OpsRecord.campus_id == campus_id,
+                OpsRecord.collection == adms.RAW_COLLECTION,
+                OpsRecord.public_id == f"RAW-{STAFF_SN}-704-20261229090102",
+            )
+        )
+        assert rec.body["direction"] == "Out"
+        assert rec.body["punchedAt"] == punched_at
+        assert rec.body["rawLine"] == raw_line
+
+
 def test_agent_push_users_and_directory(client, tmp_path):
     cfg = _agent_config(tmp_path)
     db = agent_mod.EttlDatabase(_fake_ettl(":memory:"), cfg, dialect="sqlite")

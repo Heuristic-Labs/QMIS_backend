@@ -125,11 +125,18 @@ def resolve_campus_id(db: Session) -> UUID:
 
 
 def parse_attlog_line(line: str) -> dict | None:
-    """PIN \\t DateTime \\t Status \\t VerifyType \\t WorkCode ..."""
+    """PIN \\t DateTime \\t Status \\t VerifyType \\t WorkCode ...
+
+    Empty Status/Direction is kept empty. Consecutive tabs must not collapse,
+    or a blank direction plus verify type 1 would be read as Out.
+    """
     text = (line or "").strip()
     if not text:
         return None
-    parts = re.split(r"[\t,]+", text)
+    if "\t" in text:
+        parts = [part.strip() for part in text.split("\t")]
+    else:
+        parts = [part.strip() for part in re.split(r",+", text)]
     if len(parts) < 2:
         return None
     pin = parts[0].strip()
@@ -153,6 +160,20 @@ def parse_attlog_line(line: str) -> dict | None:
         "direction": direction,
         "verifyType": verify,
     }
+
+
+def effective_direction(body: dict | None) -> str:
+    """Return In, Out, or blank. Never invent Out from a missing direction."""
+    row = body or {}
+    raw_line = str(row.get("rawLine") or "").strip()
+    if raw_line:
+        parsed = parse_attlog_line(raw_line)
+        if parsed is not None:
+            return str(parsed.get("direction") or "")
+    stored = str(row.get("direction") or "").strip()
+    if stored in {"In", "Out"}:
+        return stored
+    return ""
 
 
 def parse_attlog_body(body: str | bytes) -> tuple[list[dict], list[dict]]:
@@ -827,11 +848,21 @@ def ingest_agent_punches(db: Session, campus_id: UUID, punches: list[dict]) -> d
         status = _direction_status(item.get("direction") or "")
         verify = re.sub(r"[^0-9]", "", str(item.get("verifyType") or ""))[:3] or "1"
         line = f"{pin}\t{stamp[:19]}\t{status}\t{verify}\t0\t0"
-        parsed = parse_attlog_line(line)
-        if not parsed:
+        try:
+            when = datetime.strptime(stamp[:19], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
             rejected.append({"index": idx, "reason": "invalid_datetime", "preview": stamp[:30]})
             continue
-        parsed["rawLine"] = line
+        parsed = {
+            "deviceUserId": pin,
+            "punchedAt": when,
+            "date": when.date().isoformat(),
+            "clock": when.strftime("%H:%M"),
+            "statusCode": status,
+            "direction": "In" if status in _STATUS_IN else "Out" if status in _STATUS_OUT else "",
+            "verifyType": verify,
+            "rawLine": line,
+        }
         by_sn.setdefault(serial, []).append(parsed)
         punched = parsed["punchedAt"].isoformat(sep=" ")
         latest = max(latest, punched)
@@ -1036,7 +1067,7 @@ def list_raw_punches(
             "punchedAt": body.get("punchedAt") or "",
             "date": body.get("date") or "",
             "clock": body.get("clock") or "",
-            "direction": body.get("direction") or "",
+            "direction": effective_direction(body),
             "mappingStatus": "mapped" if mapped else "pending",
             "source": body.get("source") or "",
         }
@@ -1056,6 +1087,140 @@ def list_raw_punches(
     rows.sort(key=lambda r: str(r.get("punchedAt") or ""), reverse=True)
     page_data = _paginate(rows, page, page_size)
     page_data["rawPunchCount"] = len(rows)
+    return page_data
+
+
+def _rollup_day_from_punches(punches: list[dict]) -> dict:
+    """Apply the existing FN/AN biometric rules to one PIN/day punch list."""
+    body = {
+        "morningCheckIn": "",
+        "morningCheckOut": "",
+        "afternoonCheckIn": "",
+        "afternoonCheckOut": "",
+        "morningStatus": "Absent",
+        "afternoonStatus": "Absent",
+    }
+    ordered = sorted(punches, key=lambda r: str(r.get("punchedAt") or ""))
+    for punch in ordered:
+        when_text = str(punch.get("punchedAt") or "")
+        try:
+            when = datetime.fromisoformat(when_text.replace(" ", "T")[:19])
+        except ValueError:
+            continue
+        body = _apply_punch_to_day(
+            body,
+            str(punch.get("clock") or when.strftime("%H:%M")),
+            str(punch.get("direction") or ""),
+            when,
+        )
+    first = ordered[0] if ordered else {}
+    last = ordered[-1] if ordered else {}
+    return {
+        "firstPunchAt": first.get("punchedAt") or "",
+        "lastPunchAt": last.get("punchedAt") or "",
+        "punchCount": len(ordered),
+        "morningCheckIn": body.get("morningCheckIn") or "",
+        "morningCheckOut": body.get("morningCheckOut") or "",
+        "afternoonCheckIn": body.get("afternoonCheckIn") or "",
+        "afternoonCheckOut": body.get("afternoonCheckOut") or "",
+        "biometricStatus": body.get("biometricStatus") or body.get("dayStatus") or "",
+        "punches": [
+            {
+                "id": punch.get("id") or "",
+                "punchedAt": punch.get("punchedAt") or "",
+                "clock": punch.get("clock") or "",
+                "direction": punch.get("direction") or "",
+                "deviceSerial": punch.get("deviceSerial") or "",
+                "mappingStatus": punch.get("mappingStatus") or "",
+            }
+            for punch in ordered
+        ],
+    }
+
+
+def list_day_status(
+    db: Session,
+    *,
+    q: str = "",
+    mapping_status: str = "",
+    date: str = "",
+    page: int = 1,
+    page_size: int = 25,
+) -> dict:
+    """Day rows derived from stored raw punches. Does not convert attendance."""
+    campus_id = resolve_campus_id(db)
+    listed = list_raw_punches(
+        db,
+        q=q,
+        mapping_status=mapping_status,
+        date=date,
+        page=1,
+        page_size=100,
+    )
+    # list_raw_punches paginates at 100; collect every matching raw punch.
+    punches = list(listed.get("items") or [])
+    total_raw = int(listed.get("total") or 0)
+    page_no = 2
+    while len(punches) < total_raw:
+        more = list_raw_punches(
+            db,
+            q=q,
+            mapping_status=mapping_status,
+            date=date,
+            page=page_no,
+            page_size=100,
+        )
+        batch = list(more.get("items") or [])
+        if not batch:
+            break
+        punches.extend(batch)
+        page_no += 1
+
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for punch in punches:
+        key = (str(punch.get("date") or "")[:10], str(punch.get("deviceUserId") or ""))
+        groups.setdefault(key, []).append(punch)
+
+    rows = []
+    for (day, pin), group in groups.items():
+        summary = _rollup_day_from_punches(group)
+        sample = group[0]
+        mapped = sample.get("mappingStatus") == "mapped"
+        erp = str(sample.get("erpCode") or "")
+        day_id = _day_public_id(pin, day, erp if mapped else "")
+        existing = _get_ops(db, campus_id, PUNCH_COLLECTION, day_id)
+        stored = dict(existing.body) if existing and existing.body else {}
+        locked = _day_is_locked(stored)
+        rows.append(
+            {
+                "id": stored.get("id") or day_id,
+                "date": day,
+                "deviceUserId": pin,
+                "erpCode": erp,
+                "employeeName": sample.get("employeeName") or "Unresolved",
+                "schoolName": sample.get("schoolName") or "",
+                "person": (sample.get("employeeName") if mapped else "") or sample.get("schoolName") or f"Device user {pin}",
+                "kind": sample.get("kind") or "",
+                "role": sample.get("kind") or "",
+                "mappingStatus": "mapped" if mapped else "pending",
+                "firstPunchAt": summary["firstPunchAt"],
+                "lastPunchAt": summary["lastPunchAt"],
+                "punchCount": summary["punchCount"],
+                "morningCheckIn": summary["morningCheckIn"],
+                "morningCheckOut": summary["morningCheckOut"],
+                "afternoonCheckIn": summary["afternoonCheckIn"],
+                "afternoonCheckOut": summary["afternoonCheckOut"],
+                "biometricStatus": summary["biometricStatus"],
+                "finalStatus": stored.get("finalStatus") if locked else (summary["biometricStatus"] or stored.get("finalStatus") or ""),
+                "changedBy": stored.get("changedBy") or "",
+                "reason": stored.get("reason") or "",
+                "punches": summary["punches"],
+            }
+        )
+    rows.sort(key=lambda r: (str(r.get("date") or ""), str(r.get("lastPunchAt") or "")), reverse=True)
+    page_data = _paginate(rows, page, page_size)
+    page_data["dayCount"] = len(rows)
+    page_data["rawPunchCount"] = total_raw
     return page_data
 
 
@@ -1276,7 +1441,7 @@ def reconcile_stored_punches(
                 when = datetime.fromisoformat(when_text.replace(" ", "T")[:19])
             except ValueError:
                 continue
-            body = _apply_punch_to_day(body, str(punch.get("clock") or when.strftime("%H:%M")), str(punch.get("direction") or ""), when)
+            body = _apply_punch_to_day(body, str(punch.get("clock") or when.strftime("%H:%M")), effective_direction(punch), when)
             body["deviceSerial"] = punch.get("deviceSerial") or body.get("deviceSerial")
         body["finalStatus"] = body.get("biometricStatus") or body.get("dayStatus")
         body["finalized"] = False
