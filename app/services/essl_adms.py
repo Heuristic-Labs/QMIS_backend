@@ -58,19 +58,22 @@ KNOWN_DEVICES: tuple[dict, ...] = (
     {"name": "UUC-0062", "serial": "UUC2244700062", "location": "Campus", "attendance": True},
 )
 
-# Pilot staff User IDs from exported sample punches (ERP codes filled when school returns sheet).
-SEED_MAPPINGS: tuple[dict, ...] = (
-    {"deviceUserId": "3", "name": "Shalini Muruga Pandian", "kind": "Staff", "erpCode": "", "department": "AVP - Junior School"},
-    {"deviceUserId": "79", "name": "Josephine Anne Sheebha Aruldass", "kind": "Staff", "erpCode": "", "department": "Joint Director - Admin"},
-    {"deviceUserId": "80", "name": "Vaiyapuri Gurusamy", "kind": "Staff", "erpCode": "", "department": "Admin"},
-    {"deviceUserId": "81", "name": "Aravinda Pandian.S", "kind": "Staff", "erpCode": "", "department": "Admin"},
-    {"deviceUserId": "82", "name": "K.Rajalakshmi", "kind": "Staff", "erpCode": "", "department": "Admin"},
-    {"deviceUserId": "86", "name": "Muthukumar", "kind": "Staff", "erpCode": "", "department": "Admin"},
-    {"deviceUserId": "88", "name": "Alangaram.A", "kind": "Staff", "erpCode": "", "department": "Admin"},
-    {"deviceUserId": "89", "name": "Chandralekha.R", "kind": "Staff", "erpCode": "", "department": "Admin"},
-    {"deviceUserId": "101", "name": "S.Aarthy", "kind": "Staff", "erpCode": "", "department": "Admin"},
-    {"deviceUserId": "104", "name": "Kalpana.K", "kind": "Staff", "erpCode": "", "department": "Admin"},
-)
+# Do not seed guessed school names. Unknown PINs stay unresolved until HR/Admin maps them.
+SEED_MAPPINGS: tuple[dict, ...] = ()
+
+# Old pilot seed names that must never be shown as identities.
+LEGACY_SEED_NAMES: dict[str, str] = {
+    "3": "Shalini Muruga Pandian",
+    "79": "Josephine Anne Sheebha Aruldass",
+    "80": "Vaiyapuri Gurusamy",
+    "81": "Aravinda Pandian.S",
+    "82": "K.Rajalakshmi",
+    "86": "Muthukumar",
+    "88": "Alangaram.A",
+    "89": "Chandralekha.R",
+    "101": "S.Aarthy",
+    "104": "Kalpana.K",
+}
 
 _STATUS_IN = {"0", "4"}
 _STATUS_OUT = {"1", "5"}
@@ -230,28 +233,42 @@ def _mapping_index_key(row: dict) -> str:
     return uid
 
 
-def load_mappings(db: Session | None = None, campus_id: UUID | None = None) -> dict[str, dict]:
-    """Index by PIN and optional DeviceSN::PIN. File/DB override seed."""
-    by_id: dict[str, dict] = {}
-    for m in SEED_MAPPINGS:
-        by_id[m["deviceUserId"]] = dict(m)
+def _is_legacy_seed_identity(pin: str, name: str) -> bool:
+    expected = LEGACY_SEED_NAMES.get(str(pin or "").strip())
+    return bool(expected) and str(name or "").strip() == expected
 
-    def _merge(rows: list) -> None:
-        for row in rows or []:
-            uid = str(row.get("deviceUserId") or "").strip()
-            if not uid:
-                continue
-            cleaned = {**by_id.get(uid, {}), **row, "deviceUserId": uid}
-            by_id[uid] = cleaned
-            sn_key = _mapping_index_key(cleaned)
-            if sn_key != uid:
-                by_id[sn_key] = cleaned
 
+def _sanitize_mapping_row(row: dict) -> dict | None:
+    uid = str(row.get("deviceUserId") or "").strip()
+    if not uid:
+        return None
+    erp = str(row.get("erpCode") or row.get("employeeId") or row.get("admissionNumber") or "").strip()
+    name = str(row.get("name") or "").strip()
+    department = str(row.get("department") or row.get("class") or "").strip()
+    if not erp and _is_legacy_seed_identity(uid, name):
+        # Drop guessed seed identities. The PIN stays unresolved in the punch queue.
+        return None
+    if not erp and _is_legacy_seed_identity(uid, name) is False and name in LEGACY_SEED_NAMES.values():
+        name = ""
+        department = ""
+    return {
+        "deviceUserId": uid,
+        "deviceSerial": str(row.get("deviceSerial") or "").strip().upper(),
+        "name": name if erp or not _is_legacy_seed_identity(uid, name) else "",
+        "kind": str(row.get("kind") or row.get("role") or "Staff").strip() or "Staff",
+        "erpCode": erp,
+        "department": department if erp or name else "",
+    }
+
+
+def _saved_mapping_rows(db: Session | None = None, campus_id: UUID | None = None) -> list[dict]:
+    """Persisted mappings only. Seed identities are never injected."""
+    rows: list[dict] = []
     path = _mappings_path()
     if path.exists():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            _merge(data if isinstance(data, list) else data.get("mappings", []))
+            rows.extend(data if isinstance(data, list) else data.get("mappings", []) or [])
         except (OSError, json.JSONDecodeError) as exc:
             log.warning("Could not read eSSL mappings file: %s", exc)
     if db is not None and campus_id is not None:
@@ -263,8 +280,51 @@ def load_mappings(db: Session | None = None, campus_id: UUID | None = None) -> d
             )
         )
         if rec and isinstance(rec.body, dict):
-            _merge(rec.body.get("mappings") or [])
+            rows = list(rec.body.get("mappings") or []) or rows
+    cleaned: list[dict] = []
+    seen: set[str] = set()
+    for row in rows:
+        item = _sanitize_mapping_row(row if isinstance(row, dict) else {})
+        if not item:
+            continue
+        key = _mapping_index_key(item)
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(item)
+    return cleaned
+
+
+def load_mappings(db: Session | None = None, campus_id: UUID | None = None) -> dict[str, dict]:
+    """Index by PIN and optional DeviceSN::PIN. Saved rows only — no guessed seed names."""
+    by_id: dict[str, dict] = {}
+    for row in _saved_mapping_rows(db, campus_id):
+        uid = row["deviceUserId"]
+        by_id[uid] = dict(row)
+        sn_key = _mapping_index_key(row)
+        if sn_key != uid:
+            by_id[sn_key] = dict(row)
     return by_id
+
+
+def _persist_mappings(db: Session, campus_id: UUID, cleaned: list[dict]) -> None:
+    path = _mappings_path()
+    path.write_text(json.dumps(cleaned, indent=2), encoding="utf-8")
+    body = {"id": "MAPPINGS", "mappings": cleaned, "updatedAt": utcnow().isoformat()}
+    found = db.scalar(
+        select(OpsRecord).where(
+            OpsRecord.campus_id == campus_id,
+            OpsRecord.collection == MAPPINGS_COLLECTION,
+            OpsRecord.public_id == "MAPPINGS",
+        )
+    )
+    if found is None:
+        db.add(OpsRecord(campus_id=campus_id, collection=MAPPINGS_COLLECTION, public_id="MAPPINGS", body=body))
+    else:
+        found.body = body
+        found.updated_at = utcnow()
+        flag_modified(found, "body")
+    db.flush()
 
 
 def save_mappings(
@@ -273,10 +333,20 @@ def save_mappings(
     mappings: list[dict],
     *,
     require_existing_erp: bool = True,
+    merge_existing: bool = True,
 ) -> dict:
-    cleaned = []
+    """Save PIN mappings. Existing verified identities are kept unless the same ERP is resent."""
+    existing_rows = _saved_mapping_rows(db, campus_id) if merge_existing else []
+    by_key = {_mapping_index_key(row): dict(row) for row in existing_rows}
+    erp_owner: dict[str, str] = {}
+    for row in existing_rows:
+        erp = str(row.get("erpCode") or "").strip()
+        if erp:
+            erp_owner[erp] = _mapping_index_key(row)
+
     rejected = []
     seen_pin: dict[str, str] = {}
+    accepted = 0
     for row in mappings:
         uid = str(row.get("deviceUserId") or "").strip()
         if not uid:
@@ -297,32 +367,37 @@ def save_mappings(
             rejected.append({**item, "reason": "duplicate_conflicting_mapping"})
             continue
         seen_pin[pin_scope] = erp
+        current = by_key.get(pin_scope) or by_key.get(uid)
+        current_erp = str((current or {}).get("erpCode") or "").strip()
+        if current_erp and erp and current_erp != erp:
+            rejected.append({**item, "reason": "verified_identity_conflict", "existingErpCode": current_erp})
+            continue
+        if current_erp and not erp:
+            rejected.append({**item, "reason": "verified_identity_protected", "existingErpCode": current_erp})
+            continue
+        if erp and erp in erp_owner and erp_owner[erp] not in {pin_scope, uid}:
+            rejected.append({**item, "reason": "erp_already_mapped", "existingPin": erp_owner[erp]})
+            continue
         if erp and require_existing_erp:
             check = validate_erp_code(db, campus_id, kind, erp)
             if not check.get("ok"):
                 rejected.append({**item, "reason": check.get("reason") or "erp_not_found"})
                 continue
-            if not item["name"]:
-                item["name"] = str(check.get("name") or "")
-        cleaned.append(item)
-    path = _mappings_path()
-    path.write_text(json.dumps(cleaned, indent=2), encoding="utf-8")
-    body = {"id": "MAPPINGS", "mappings": cleaned, "updatedAt": utcnow().isoformat()}
-    found = db.scalar(
-        select(OpsRecord).where(
-            OpsRecord.campus_id == campus_id,
-            OpsRecord.collection == MAPPINGS_COLLECTION,
-            OpsRecord.public_id == "MAPPINGS",
-        )
-    )
-    if found is None:
-        db.add(OpsRecord(campus_id=campus_id, collection=MAPPINGS_COLLECTION, public_id="MAPPINGS", body=body))
-    else:
-        found.body = body
-        found.updated_at = utcnow()
-        flag_modified(found, "body")
-    db.flush()
-    return {"saved": len(cleaned), "mappings": cleaned, "rejected": rejected}
+            item["name"] = str(check.get("name") or item["name"])
+            item["kind"] = str(check.get("kind") or kind)
+        elif not erp:
+            if _is_legacy_seed_identity(uid, item["name"]):
+                item["name"] = ""
+                item["department"] = ""
+        by_key[pin_scope] = item
+        if pin_scope != uid and uid in by_key and not str(by_key[uid].get("deviceSerial") or "").strip():
+            by_key.pop(uid, None)
+        if erp:
+            erp_owner[erp] = pin_scope
+        accepted += 1
+    cleaned = list(by_key.values())
+    _persist_mappings(db, campus_id, cleaned)
+    return {"saved": len(cleaned), "accepted": accepted, "mappings": cleaned, "rejected": rejected}
 
 
 def _day_public_id(device_user_id: str, day: str, erp_code: str = "") -> str:
@@ -353,6 +428,24 @@ def _upsert_ops(db: Session, campus_id: UUID, collection: str, public_id: str, b
         flag_modified(found, "body")
     db.flush()
     return found
+
+
+def _delete_ops(db: Session, campus_id: UUID, collection: str, public_id: str) -> None:
+    found = _get_ops(db, campus_id, collection, public_id)
+    if found is not None:
+        db.delete(found)
+        db.flush()
+
+
+def _ops_bodies(db: Session, campus_id: UUID, collection: str) -> list[dict]:
+    rows = []
+    for rec in db.scalars(
+        select(OpsRecord).where(OpsRecord.campus_id == campus_id, OpsRecord.collection == collection)
+    ).all():
+        body = dict(rec.body or {})
+        body["_publicId"] = rec.public_id
+        rows.append(body)
+    return rows
 
 
 def _apply_punch_to_day(body: dict, clock: str, direction: str, punched_at: datetime) -> dict:
@@ -800,36 +893,415 @@ def agent_summaries(db: Session, campus_id: UUID) -> list[dict]:
     return out
 
 
-def mapping_report(db: Session) -> dict:
+def _directory_index(db: Session, campus_id: UUID) -> dict[str, dict]:
+    rec = _get_ops(db, campus_id, DIRECTORY_COLLECTION, "DIRECTORY")
+    users = (rec.body or {}).get("users") if rec and rec.body else []
+    out = {}
+    for row in users or []:
+        uid = str(row.get("deviceUserId") or "").strip()
+        if uid:
+            out[uid] = dict(row)
+    return out
+
+
+def _enrich_mapping(db: Session, campus_id: UUID, row: dict, directory: dict[str, dict] | None = None) -> dict:
+    item = dict(row)
+    uid = str(item.get("deviceUserId") or "").strip()
+    erp = str(item.get("erpCode") or "").strip()
+    kind = str(item.get("kind") or "Staff").strip() or "Staff"
+    school = (directory or {}).get(uid) or {}
+    school_name = str(school.get("name") or "").strip()
+    item["schoolName"] = school_name
+    item["erpName"] = ""
+    item["employeeCode"] = ""
+    item["admissionNumber"] = ""
+    if not erp:
+        item["verificationStatus"] = "unresolved"
+        item["name"] = school_name or ""
+        return item
+    check = validate_erp_code(db, campus_id, kind, erp)
+    if check.get("ok"):
+        item["verificationStatus"] = "verified"
+        item["erpName"] = str(check.get("name") or "")
+        item["name"] = item["erpName"] or item.get("name") or ""
+        item["kind"] = str(check.get("kind") or kind)
+        if str(item["kind"]).lower() in {"student", "pupil"}:
+            item["admissionNumber"] = erp
+        else:
+            item["employeeCode"] = erp
+        return item
+    item["verificationStatus"] = "erp_missing"
+    item["name"] = school_name or ""
+    return item
+
+
+def _paginate(items: list, page: int, page_size: int) -> dict:
+    page = max(1, int(page or 1))
+    page_size = min(100, max(1, int(page_size or 25)))
+    total = len(items)
+    start = (page - 1) * page_size
+    return {
+        "items": items[start : start + page_size],
+        "total": total,
+        "page": page,
+        "pageSize": page_size,
+        "pages": max(1, (total + page_size - 1) // page_size) if total else 1,
+    }
+
+
+def _matches_query(row: dict, query: str, fields: tuple[str, ...]) -> bool:
+    needle = str(query or "").strip().lower()
+    if not needle:
+        return True
+    return any(needle in str(row.get(field) or "").lower() for field in fields)
+
+
+def list_enriched_mappings(
+    db: Session,
+    *,
+    q: str = "",
+    status: str = "",
+    kind: str = "",
+    page: int | None = None,
+    page_size: int = 25,
+) -> dict | list[dict]:
+    campus_id = resolve_campus_id(db)
+    directory = _directory_index(db, campus_id)
+    rows = [_enrich_mapping(db, campus_id, row, directory) for row in _saved_mapping_rows(db, campus_id)]
+    status_l = str(status or "").strip().lower()
+    kind_l = str(kind or "").strip().lower()
+    filtered = []
+    for row in rows:
+        if status_l and str(row.get("verificationStatus") or "").lower() != status_l:
+            continue
+        if kind_l and kind_l not in str(row.get("kind") or "").lower():
+            continue
+        if not _matches_query(
+            row,
+            q,
+            ("deviceUserId", "erpCode", "employeeCode", "admissionNumber", "name", "erpName", "schoolName", "deviceSerial"),
+        ):
+            continue
+        filtered.append(row)
+    filtered.sort(key=lambda r: (str(r.get("deviceUserId") or ""), str(r.get("deviceSerial") or "")))
+    if page is None:
+        return filtered
+    return _paginate(filtered, page, page_size)
+
+
+def _raw_is_mapped(body: dict, mappings: dict[str, dict]) -> tuple[bool, dict]:
+    pin = str(body.get("biometricPin") or body.get("deviceUserId") or "").strip()
+    serial = str(body.get("deviceSerial") or "").strip()
+    mapping = resolve_mapping(mappings, serial=serial, pin=pin)
+    erp = str(mapping.get("erpCode") or "").strip()
+    return bool(erp), mapping
+
+
+def list_raw_punches(
+    db: Session,
+    *,
+    q: str = "",
+    mapping_status: str = "",
+    date: str = "",
+    serial: str = "",
+    page: int = 1,
+    page_size: int = 25,
+) -> dict:
     campus_id = resolve_campus_id(db)
     mappings = load_mappings(db, campus_id)
-    # Deduplicate by PIN(+SN) for reporting.
-    unique_rows = {}
-    for row in mappings.values():
-        key = _mapping_index_key(row) or row.get("deviceUserId")
-        unique_rows[key] = row
-    with_code = [r for r in unique_rows.values() if str(r.get("erpCode") or "").strip()]
-    without = [r for r in unique_rows.values() if not str(r.get("erpCode") or "").strip()]
-    pending_raw = []
-    for rec in db.scalars(
-        select(OpsRecord).where(OpsRecord.campus_id == campus_id, OpsRecord.collection == RAW_COLLECTION)
-    ).all():
-        body = dict(rec.body or {})
-        if body.get("mappingStatus") == "pending" or not str(body.get("erpCode") or "").strip():
-            pending_raw.append(
-                {
-                    "id": body.get("id"),
-                    "deviceSerial": body.get("deviceSerial"),
-                    "biometricPin": body.get("biometricPin") or body.get("deviceUserId"),
-                    "punchedAt": body.get("punchedAt"),
-                }
-            )
+    directory = _directory_index(db, campus_id)
+    status_l = str(mapping_status or "").strip().lower()
+    date_l = str(date or "").strip()[:10]
+    serial_l = str(serial or "").strip().upper()
+    rows = []
+    for body in _ops_bodies(db, campus_id, RAW_COLLECTION):
+        mapped, mapping = _raw_is_mapped(body, mappings)
+        pin = str(body.get("biometricPin") or body.get("deviceUserId") or "").strip()
+        erp = str(mapping.get("erpCode") or "").strip() if mapped else ""
+        kind = str(mapping.get("kind") or body.get("kind") or "").strip()
+        erp_name = ""
+        if mapped:
+            check = validate_erp_code(db, campus_id, kind or "Staff", erp)
+            erp_name = str(check.get("name") or mapping.get("name") or "")
+        school_name = str((directory.get(pin) or {}).get("name") or "").strip()
+        item = {
+            "id": body.get("id") or body.get("_publicId"),
+            "deviceUserId": pin,
+            "biometricPin": pin,
+            "deviceSerial": body.get("deviceSerial") or "",
+            "erpCode": erp,
+            "employeeName": erp_name if mapped else "Unresolved",
+            "schoolName": school_name,
+            "kind": kind if mapped else "",
+            "punchedAt": body.get("punchedAt") or "",
+            "date": body.get("date") or "",
+            "clock": body.get("clock") or "",
+            "direction": body.get("direction") or "",
+            "mappingStatus": "mapped" if mapped else "pending",
+            "source": body.get("source") or "",
+        }
+        if status_l and item["mappingStatus"] != status_l:
+            continue
+        if date_l and str(item.get("date") or "")[:10] != date_l:
+            continue
+        if serial_l and str(item.get("deviceSerial") or "").upper() != serial_l:
+            continue
+        if not _matches_query(
+            item,
+            q,
+            ("deviceUserId", "deviceSerial", "erpCode", "employeeName", "schoolName", "punchedAt", "direction"),
+        ):
+            continue
+        rows.append(item)
+    rows.sort(key=lambda r: str(r.get("punchedAt") or ""), reverse=True)
+    page_data = _paginate(rows, page, page_size)
+    page_data["rawPunchCount"] = len(rows)
+    return page_data
+
+
+def list_unmapped_pins(
+    db: Session,
+    *,
+    q: str = "",
+    serial: str = "",
+    page: int = 1,
+    page_size: int = 25,
+) -> dict:
+    campus_id = resolve_campus_id(db)
+    mappings = load_mappings(db, campus_id)
+    directory = _directory_index(db, campus_id)
+    groups: dict[str, dict] = {}
+    pending_raw = 0
+    serial_l = str(serial or "").strip().upper()
+    for body in _ops_bodies(db, campus_id, RAW_COLLECTION):
+        mapped, _mapping = _raw_is_mapped(body, mappings)
+        if mapped:
+            continue
+        pending_raw += 1
+        pin = str(body.get("biometricPin") or body.get("deviceUserId") or "").strip()
+        if not pin:
+            continue
+        sn = str(body.get("deviceSerial") or "").strip().upper()
+        if serial_l and sn != serial_l:
+            continue
+        group = groups.setdefault(
+            pin,
+            {
+                "deviceUserId": pin,
+                "biometricPin": pin,
+                "punchCount": 0,
+                "deviceSerials": [],
+                "latestPunchAt": "",
+                "schoolName": str((directory.get(pin) or {}).get("name") or "").strip(),
+                "mappingStatus": "pending",
+                "employeeName": "Unresolved",
+            },
+        )
+        group["punchCount"] += 1
+        if sn and sn not in group["deviceSerials"]:
+            group["deviceSerials"].append(sn)
+        stamp = str(body.get("punchedAt") or "")
+        if stamp > str(group.get("latestPunchAt") or ""):
+            group["latestPunchAt"] = stamp
+    rows = []
+    for group in groups.values():
+        group["deviceSerials"] = sorted(group["deviceSerials"])
+        if not _matches_query(group, q, ("deviceUserId", "schoolName", "latestPunchAt")) and q:
+            serials = " ".join(group.get("deviceSerials") or [])
+            if str(q).strip().lower() not in serials.lower():
+                continue
+        rows.append(group)
+    rows.sort(key=lambda r: str(r.get("latestPunchAt") or ""), reverse=True)
+    page_data = _paginate(rows, page, page_size)
+    page_data["pendingUniquePinCount"] = len(groups)
+    page_data["pendingRawPunchCount"] = pending_raw
+    return page_data
+
+
+def list_mapping_candidates(
+    db: Session,
+    *,
+    kind: str = "Staff",
+    q: str = "",
+    page: int = 1,
+    page_size: int = 25,
+) -> dict:
+    campus_id = resolve_campus_id(db)
+    kind_l = str(kind or "Staff").strip().lower()
+    rows = []
+    if kind_l in {"student", "pupil"}:
+        for student in db.scalars(select(Student).where(Student.campus_id == campus_id)).all():
+            item = {
+                "kind": "Student",
+                "erpCode": str(student.admission_number or "").strip(),
+                "name": str(student.full_name or "").strip(),
+                "detail": " ".join(p for p in [student.class_name, student.section] if p),
+            }
+            if item["erpCode"] and _matches_query(item, q, ("erpCode", "name", "detail")):
+                rows.append(item)
+    else:
+        for emp in db.scalars(select(HrEmployee).where(HrEmployee.campus_id == campus_id)).all():
+            item = {
+                "kind": "Staff",
+                "erpCode": str(emp.employee_code or "").strip(),
+                "name": f"{emp.first_name} {emp.last_name}".strip(),
+                "detail": str(emp.department or emp.designation or "").strip(),
+            }
+            if item["erpCode"] and _matches_query(item, q, ("erpCode", "name", "detail")):
+                rows.append(item)
+    rows.sort(key=lambda r: (r["name"].lower(), r["erpCode"]))
+    return _paginate(rows, page, page_size)
+
+
+def mapping_report(db: Session) -> dict:
+    campus_id = resolve_campus_id(db)
+    unique_rows = _saved_mapping_rows(db, campus_id)
+    with_code = [r for r in unique_rows if str(r.get("erpCode") or "").strip()]
+    without = [r for r in unique_rows if not str(r.get("erpCode") or "").strip()]
+    unmapped = list_unmapped_pins(db, page=1, page_size=100)
     return {
         "mappingsTotal": len(unique_rows),
         "mappingsWithErpCode": len(with_code),
         "mappingsMissingErpCode": len(without),
-        "pendingPunchPins": pending_raw[:100],
-        "pendingPunchCount": len(pending_raw),
+        "pendingPunchPins": unmapped["items"],
+        "pendingPunchCount": unmapped["pendingRawPunchCount"],
+        "pendingRawPunchCount": unmapped["pendingRawPunchCount"],
+        "pendingUniquePinCount": unmapped["pendingUniquePinCount"],
+    }
+
+
+def _day_is_locked(body: dict | None) -> bool:
+    if not body:
+        return False
+    return body.get("finalized") is True or bool(str(body.get("changedBy") or "").strip())
+
+
+def reconcile_stored_punches(
+    db: Session,
+    campus_id: UUID,
+    *,
+    actor_id=None,
+    pin: str = "",
+) -> dict:
+    """Re-apply verified mappings to stored punches. Raw punch facts stay intact."""
+    mappings = load_mappings(db, campus_id)
+    directory = _directory_index(db, campus_id)
+    pin_filter = str(pin or "").strip()
+    raw_rows = _ops_bodies(db, campus_id, RAW_COLLECTION)
+    updated_raw = 0
+    affected: set[tuple[str, str]] = set()
+    for body in raw_rows:
+        uid = str(body.get("biometricPin") or body.get("deviceUserId") or "").strip()
+        if pin_filter and uid != pin_filter:
+            continue
+        mapped, mapping = _raw_is_mapped(body, mappings)
+        if not mapped:
+            continue
+        erp = str(mapping.get("erpCode") or "").strip()
+        kind = str(mapping.get("kind") or "Staff").strip() or "Staff"
+        check = validate_erp_code(db, campus_id, kind, erp)
+        name = str(check.get("name") or mapping.get("name") or "").strip()
+        public_id = str(body.get("id") or body.get("_publicId") or "")
+        rec = _get_ops(db, campus_id, RAW_COLLECTION, public_id)
+        if rec is None or not rec.body:
+            continue
+        next_body = dict(rec.body)
+        # Keep punch facts: serial, PIN, timestamp, direction, raw line.
+        next_body["erpCode"] = erp
+        next_body["kind"] = str(check.get("kind") or kind)
+        next_body["name"] = name or next_body.get("name") or f"Device user {uid}"
+        next_body["mappingStatus"] = "mapped"
+        rec.body = next_body
+        rec.updated_at = utcnow()
+        flag_modified(rec, "body")
+        updated_raw += 1
+        affected.add((uid, str(next_body.get("date") or "")[:10]))
+
+    rebuilt = 0
+    removed_pending = 0
+    skipped_locked = 0
+    raw_rows = _ops_bodies(db, campus_id, RAW_COLLECTION)
+    for uid, day in sorted(affected):
+        if not uid or not day:
+            continue
+        day_punches = [
+            row
+            for row in raw_rows
+            if str(row.get("biometricPin") or row.get("deviceUserId") or "").strip() == uid
+            and str(row.get("date") or "")[:10] == day
+        ]
+        day_punches.sort(key=lambda r: str(r.get("punchedAt") or ""))
+        if not day_punches:
+            continue
+        mapped, mapping = _raw_is_mapped(day_punches[0], mappings)
+        if not mapped:
+            continue
+        erp = str(mapping.get("erpCode") or "").strip()
+        kind = str(mapping.get("kind") or "Staff").strip() or "Staff"
+        check = validate_erp_code(db, campus_id, kind, erp)
+        name = str(check.get("name") or mapping.get("name") or "").strip()
+        day_id = _day_public_id(uid, day, erp)
+        existing = _get_ops(db, campus_id, PUNCH_COLLECTION, day_id)
+        if existing and _day_is_locked(existing.body):
+            skipped_locked += 1
+            continue
+        body = {
+            "id": day_id,
+            "date": day,
+            "source": day_punches[0].get("source") or AGENT_SOURCE,
+            "deviceUserId": uid,
+            "biometricPin": uid,
+            "deviceSerial": day_punches[0].get("deviceSerial") or "",
+            "person": name or f"Device user {uid}",
+            "role": str(check.get("kind") or kind),
+            "morningCheckIn": "",
+            "morningCheckOut": "",
+            "afternoonCheckIn": "",
+            "afternoonCheckOut": "",
+            "morningStatus": "Absent",
+            "afternoonStatus": "Absent",
+            "mapped": True,
+            "mappingStatus": "mapped",
+            "finalized": False,
+        }
+        if str(body["role"]).lower() in {"student", "pupil"}:
+            body["admissionNumber"] = erp
+            body["admissionNo"] = erp
+        else:
+            body["employeeId"] = erp
+            body["employeeCode"] = erp
+        for punch in day_punches:
+            when_text = str(punch.get("punchedAt") or "")
+            try:
+                when = datetime.fromisoformat(when_text.replace(" ", "T")[:19])
+            except ValueError:
+                continue
+            body = _apply_punch_to_day(body, str(punch.get("clock") or when.strftime("%H:%M")), str(punch.get("direction") or ""), when)
+            body["deviceSerial"] = punch.get("deviceSerial") or body.get("deviceSerial")
+        body["finalStatus"] = body.get("biometricStatus") or body.get("dayStatus")
+        body["finalized"] = False
+        _upsert_ops(db, campus_id, PUNCH_COLLECTION, day_id, body)
+        rebuilt += 1
+        pending_id = _day_public_id(uid, day, "")
+        pending = _get_ops(db, campus_id, PUNCH_COLLECTION, pending_id)
+        if pending and not _day_is_locked(pending.body):
+            _delete_ops(db, campus_id, PUNCH_COLLECTION, pending_id)
+            removed_pending += 1
+
+    # Persist sanitized mappings so guessed seed names leave the saved list.
+    cleaned = _saved_mapping_rows(db, campus_id)
+    _persist_mappings(db, campus_id, cleaned)
+    db.flush()
+    _ = actor_id
+    _ = directory
+    return {
+        "updatedRaw": updated_raw,
+        "rebuiltDays": rebuilt,
+        "removedPendingDays": removed_pending,
+        "skippedLockedDays": skipped_locked,
+        "mappingsKept": len(cleaned),
+        "pendingUniquePinCount": list_unmapped_pins(db, page=1, page_size=1)["pendingUniquePinCount"],
+        "pendingRawPunchCount": list_unmapped_pins(db, page=1, page_size=1)["pendingRawPunchCount"],
     }
 
 

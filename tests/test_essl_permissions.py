@@ -16,7 +16,7 @@ from app.main import app
 from auth_test_helpers import login_headers
 from tests.conftest import reset_sqlite_memory_schema
 
-READ_ENDPOINTS = ["/status", "/devices", "/mappings", "/mappings/report", "/directory"]
+READ_ENDPOINTS = ["/status", "/devices", "/mappings", "/mappings/report", "/mappings/unmapped", "/punches", "/mapping-candidates", "/directory"]
 
 
 @pytest.fixture(scope="module")
@@ -43,6 +43,8 @@ def test_non_hr_roles_cannot_read_biometric_configuration(client, who):
 def test_non_hr_roles_cannot_change_mappings_or_import(client, who):
     headers = login_headers(client, *who)
     assert client.put("/api/v1/essl/mappings", headers=headers, json=[]).status_code == 403
+    assert client.post("/api/v1/essl/mappings/pin", headers=headers, json={"deviceUserId": "1", "erpCode": "EMP-1"}).status_code == 403
+    assert client.post("/api/v1/essl/mappings/reconcile", headers=headers).status_code == 403
     files = {"file": ("m.csv", io.BytesIO(b"pin,code\n1,EMP-1\n"), "text/csv")}
     assert client.post("/api/v1/essl/mappings/import-csv", headers=headers, files=files).status_code == 403
     files = {"file": ("p.csv", io.BytesIO(b"x\n"), "text/csv")}

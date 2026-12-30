@@ -5,7 +5,7 @@ from __future__ import annotations
 import hmac
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, File, Header, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Header, Query, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -13,6 +13,7 @@ from app.core.database import get_db
 from app.deps import get_current_user, permission_codes_for, require_any, role_code_for
 from app.models import User
 from app.services import essl_adms as adms
+from app.services.audit import write_audit
 from app.services.errors import fail
 
 router = APIRouter(prefix="/api/v1/essl", tags=["essl"])
@@ -49,14 +50,30 @@ def essl_devices(
     return [dict(d) for d in adms.KNOWN_DEVICES]
 
 
+def _audit_mapping(db: Session, user: User, action: str, details: str) -> None:
+    write_audit(
+        db,
+        action=action,
+        entity_type="essl_mapping",
+        entity_id="MAPPINGS",
+        actor_id=user.id,
+        campus_id=user.campus_id,
+        details=details[:500],
+    )
+
+
 @router.get("/mappings")
 def essl_mappings(
+    q: str = "",
+    status: str = "",
+    kind: str = "",
+    page: int | None = Query(default=None),
+    pageSize: int = Query(default=25),
     db: Session = Depends(get_db),
     user: User = Depends(require_any("hr.read")),
-) -> list[dict]:
+) -> list[dict] | dict:
     _ = user
-    campus_id = adms.resolve_campus_id(db)
-    return list(adms.load_mappings(db, campus_id).values())
+    return adms.list_enriched_mappings(db, q=q, status=status, kind=kind, page=page, page_size=pageSize)
 
 
 @router.put("/mappings")
@@ -66,12 +83,66 @@ def essl_put_mappings(
     user: User = Depends(require_any("hr.write")),
     validateErp: bool = True,
 ) -> dict:
-    _ = user
     rows = body if isinstance(body, list) else body.get("mappings") or []
     if not isinstance(rows, list):
         fail(400, "validation_error", "Send a list of mappings or {mappings: [...]}.")
     campus_id = adms.resolve_campus_id(db)
     result = adms.save_mappings(db, campus_id, rows, require_existing_erp=validateErp)
+    reconcile = adms.reconcile_stored_punches(db, campus_id, actor_id=user.id)
+    _audit_mapping(db, user, "ESSL_MAPPINGS_SAVED", f"accepted={result.get('accepted')} rejected={len(result.get('rejected') or [])}")
+    db.commit()
+    result["reconcile"] = reconcile
+    return result
+
+
+@router.post("/mappings/pin")
+def essl_map_pin(
+    body: dict[str, Any] = Body(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_any("hr.write")),
+) -> dict:
+    """Map one device PIN to an authorized ERP employee or student. Never guesses."""
+    pin = str(body.get("deviceUserId") or body.get("pin") or "").strip()
+    erp = str(body.get("erpCode") or body.get("employeeId") or body.get("admissionNumber") or "").strip()
+    kind = str(body.get("kind") or "Staff").strip() or "Staff"
+    if not pin or not erp:
+        fail(400, "validation_error", "deviceUserId and erpCode are required.")
+    campus_id = adms.resolve_campus_id(db)
+    check = adms.validate_erp_code(db, campus_id, kind, erp)
+    if not check.get("ok"):
+        fail(400, "erp_not_found", "Select an existing ERP employee or student.")
+    result = adms.save_mappings(
+        db,
+        campus_id,
+        [
+            {
+                "deviceUserId": pin,
+                "erpCode": erp,
+                "kind": check.get("kind") or kind,
+                "name": check.get("name") or "",
+                "deviceSerial": str(body.get("deviceSerial") or "").strip(),
+            }
+        ],
+        require_existing_erp=True,
+    )
+    if result.get("rejected"):
+        fail(409, "mapping_conflict", str(result["rejected"][0].get("reason") or "mapping_conflict"))
+    reconcile = adms.reconcile_stored_punches(db, campus_id, actor_id=user.id, pin=pin)
+    _audit_mapping(db, user, "ESSL_PIN_MAPPED", f"pin={pin} erp={erp}")
+    db.commit()
+    result["reconcile"] = reconcile
+    return result
+
+
+@router.post("/mappings/reconcile")
+def essl_reconcile_mappings(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_any("hr.write")),
+) -> dict:
+    """Re-apply verified mappings to stored punches. Raw punch facts stay intact."""
+    campus_id = adms.resolve_campus_id(db)
+    result = adms.reconcile_stored_punches(db, campus_id, actor_id=user.id)
+    _audit_mapping(db, user, "ESSL_MAPPINGS_RECONCILED", f"updatedRaw={result.get('updatedRaw')}")
     db.commit()
     return result
 
@@ -83,6 +154,55 @@ def essl_mapping_report(
 ) -> dict:
     _ = user
     return adms.mapping_report(db)
+
+
+@router.get("/mappings/unmapped")
+def essl_unmapped_pins(
+    q: str = "",
+    serial: str = "",
+    page: int = Query(default=1),
+    pageSize: int = Query(default=25),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_any("hr.read")),
+) -> dict:
+    _ = user
+    return adms.list_unmapped_pins(db, q=q, serial=serial, page=page, page_size=pageSize)
+
+
+@router.get("/mapping-candidates")
+def essl_mapping_candidates(
+    kind: str = "Staff",
+    q: str = "",
+    page: int = Query(default=1),
+    pageSize: int = Query(default=25),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_any("hr.read")),
+) -> dict:
+    _ = user
+    return adms.list_mapping_candidates(db, kind=kind, q=q, page=page, page_size=pageSize)
+
+
+@router.get("/punches")
+def essl_punches(
+    q: str = "",
+    mappingStatus: str = "",
+    date: str = "",
+    serial: str = "",
+    page: int = Query(default=1),
+    pageSize: int = Query(default=25),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_any("hr.read")),
+) -> dict:
+    _ = user
+    return adms.list_raw_punches(
+        db,
+        q=q,
+        mapping_status=mappingStatus,
+        date=date,
+        serial=serial,
+        page=page,
+        page_size=pageSize,
+    )
 
 
 @router.get("/dashboard-summary")
@@ -119,6 +239,8 @@ async def essl_import_mappings_csv(
     result = adms.import_mappings_csv_text(
         db, campus_id, text, require_existing_erp=validateErp
     )
+    result["reconcile"] = adms.reconcile_stored_punches(db, campus_id, actor_id=user.id)
+    _audit_mapping(db, user, "ESSL_MAPPINGS_IMPORTED", f"imported={result.get('importedRows')} saved={result.get('saved')}")
     db.commit()
     return result
 

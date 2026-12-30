@@ -75,7 +75,7 @@ def test_iclock_options_and_attlog_ingest(client):
     day = next(r for r in days if r.public_id.startswith("BIO-DEV-3-"))
     assert day.body["morningCheckIn"] == "08:39"
     assert day.body["afternoonCheckOut"] == "18:36"
-    assert day.body["person"] == "Shalini Muruga Pandian"
+    assert day.body["person"] == "Device user 3"
     assert day.body["mapped"] is False
 
 
